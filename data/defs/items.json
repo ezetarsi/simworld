@@ -1,0 +1,5 @@
+[
+  {"id": "madera", "name": "Madera", "stack": 75, "color": "a0703c"},
+  {"id": "piedra", "name": "Bloques de piedra", "stack": 25, "color": "9a968f"},
+  {"id": "bayas", "name": "Bayas", "stack": 50, "color": "c0304a", "food": true}
+]

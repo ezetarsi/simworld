@@ -1,0 +1,6 @@
+[
+  {"id": "pared", "name": "Pared de madera", "cost": {"madera": 5}, "work": 120, "blocks": true, "color": "7a5230"},
+  {"id": "puerta", "name": "Puerta", "cost": {"madera": 4}, "work": 100, "blocks": false, "color": "b0834f"},
+  {"id": "cama", "name": "Cama", "cost": {"madera": 8}, "work": 150, "blocks": false, "color": "6d8fb3"},
+  {"id": "fogata", "name": "Fogata", "cost": {"madera": 5}, "work": 60, "blocks": false, "color": "e0702a"}
+]

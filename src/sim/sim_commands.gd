@@ -4,10 +4,38 @@ extends RefCounted
 ## y se aplican al principio del tick siguiente, en orden de llegada.
 
 const MOVE_PAWN := "move_pawn"
+const DESIGNATE := "designate"        # kind: cut | mine | harvest | cancel
+const PLACE_BUILDING := "place_building"
+const STOCKPILE := "stockpile"        # on: true agrega, false quita
+const SET_PRIORITY := "set_priority"
+
+const MAX_AREA := 2500  # celdas por orden
+
+const FEATURE_FOR_KIND := {
+	"cut": WorldMap.Feature.TREE,
+	"mine": WorldMap.Feature.ROCK,
+	"harvest": WorldMap.Feature.BERRY_BUSH,
+}
 
 
 static func move_pawn(pawn_id: int, target: Vector2i) -> Dictionary:
 	return {"type": MOVE_PAWN, "pawn": pawn_id, "target": target}
+
+
+static func designate(kind: String, rect: Rect2i) -> Dictionary:
+	return {"type": DESIGNATE, "kind": kind, "rect": rect}
+
+
+static func place_building(def_id: String, cells: Array) -> Dictionary:
+	return {"type": PLACE_BUILDING, "def": def_id, "cells": cells}
+
+
+static func stockpile(rect: Rect2i, on: bool) -> Dictionary:
+	return {"type": STOCKPILE, "rect": rect, "on": on}
+
+
+static func set_priority(pawn_id: int, work: String, value: int) -> Dictionary:
+	return {"type": SET_PRIORITY, "pawn": pawn_id, "work": work, "value": value}
 
 
 ## Devuelve "" si la orden es válida, o el motivo del rechazo.
@@ -21,30 +49,124 @@ static func validate(sim: Simulation, cmd: Dictionary, _peer_id: int) -> String:
 			if not sim.pathfinder.is_walkable(cmd["target"]):
 				return "no se puede caminar a %s" % cmd["target"]
 			return ""
+		DESIGNATE:
+			if not cmd.get("kind") in ["cut", "mine", "harvest", "cancel"]:
+				return "tipo de designación desconocido"
+			return _check_rect(cmd)
+		STOCKPILE:
+			if typeof(cmd.get("on")) != TYPE_BOOL:
+				return "orden mal formada"
+			return _check_rect(cmd)
+		PLACE_BUILDING:
+			if typeof(cmd.get("def")) != TYPE_STRING or sim.defs.get_def("buildings", cmd["def"]).is_empty():
+				return "construcción desconocida"
+			if typeof(cmd.get("cells")) != TYPE_ARRAY or cmd["cells"].size() > MAX_AREA:
+				return "orden mal formada"
+			for c in cmd["cells"]:
+				if typeof(c) != TYPE_VECTOR2I:
+					return "orden mal formada"
+			return ""
+		SET_PRIORITY:
+			if typeof(cmd.get("pawn")) != TYPE_INT or not sim.pawns.has(cmd["pawn"]):
+				return "no existe el colono"
+			if typeof(cmd.get("value")) != TYPE_INT or cmd["value"] < 0 or cmd["value"] > 4:
+				return "prioridad fuera de rango"
+			if sim.defs.get_def("work_types", String(cmd.get("work", ""))).is_empty():
+				return "trabajo desconocido"
+			var skill: String = sim.defs.get_def("work_types", cmd["work"]).get("skill", "")
+			var pawn: Pawn = sim.pawns[cmd["pawn"]]
+			if cmd["value"] > 0 and skill in pawn.bio.get("disabled", []):
+				return "%s no puede hacer ese trabajo" % pawn.name
+			return ""
 		_:
 			return "tipo de orden desconocido: %s" % cmd.get("type", "")
+
+
+static func _check_rect(cmd: Dictionary) -> String:
+	if typeof(cmd.get("rect")) != TYPE_RECT2I:
+		return "orden mal formada"
+	var r: Rect2i = cmd["rect"]
+	if r.size.x <= 0 or r.size.y <= 0 or r.get_area() > MAX_AREA:
+		return "área inválida"
+	return ""
+
+
+static func _cells(sim: Simulation, r: Rect2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var clipped := r.intersection(Rect2i(0, 0, sim.map.width, sim.map.height))
+	for y in range(clipped.position.y, clipped.end.y):
+		for x in range(clipped.position.x, clipped.end.x):
+			out.append(Vector2i(x, y))
+	return out
+
+
+static func can_place_building(sim: Simulation, c: Vector2i) -> bool:
+	return sim.map.in_bounds(c) and sim.map.is_passable(c) \
+		and sim.map.get_feature(c) == WorldMap.Feature.NONE \
+		and not sim.layers.buildings.has(c) and not sim.layers.stockpile.has(c)
 
 
 static func apply(sim: Simulation, cmd: Dictionary) -> bool:
 	match cmd["type"]:
 		MOVE_PAWN:
-			var pawn: Pawn = sim.pawns.get(cmd["pawn"])
-			if pawn == null:
-				return false
-			var target: Vector2i = cmd["target"]
-			if pawn.is_moving() and pawn.progress > 0.0:
-				# Termina el paso que está dando y sigue desde ahí.
-				var from := pawn.next_cell()
-				var p := sim.pathfinder.find_path(from, target)
-				if p.is_empty():
-					return false
-				pawn.path = p
-			else:
-				pawn.progress = 0.0
-				var p := sim.pathfinder.find_path(pawn.cell, target)
-				if p.is_empty():
-					return false
-				pawn.path = p.slice(1)
+			return _apply_move(sim, cmd)
+		DESIGNATE:
+			var kind: String = cmd["kind"]
+			for c in _cells(sim, cmd["rect"]):
+				if kind == "cancel":
+					if sim.layers.designations.has(c):
+						sim.layers.set_designation(c, "")
+					if sim.layers.is_blueprint(c):
+						_refund_blueprint(sim, c)
+				elif sim.map.get_feature(c) == FEATURE_FOR_KIND[kind] and sim.layers.designations.get(c, "") != kind:
+					sim.layers.set_designation(c, kind)
+			return true
+		STOCKPILE:
+			for c in _cells(sim, cmd["rect"]):
+				var ok: bool = sim.map.is_passable(c) and not sim.layers.buildings.has(c)
+				if cmd["on"] and ok and not sim.layers.stockpile.has(c):
+					sim.layers.set_stockpile(c, true)
+				elif not cmd["on"] and sim.layers.stockpile.has(c):
+					sim.layers.set_stockpile(c, false)
+			return true
+		PLACE_BUILDING:
+			for c in cmd["cells"]:
+				if can_place_building(sim, c):
+					sim.layers.set_building(c, {"def": cmd["def"], "built": false, "progress": 0.0, "delivered": {}})
+			return true
+		SET_PRIORITY:
+			var pawn: Pawn = sim.pawns[cmd["pawn"]]
+			pawn.priorities[cmd["work"]] = cmd["value"]
 			pawn.dirty = true
 			return true
 	return false
+
+
+static func _refund_blueprint(sim: Simulation, c: Vector2i) -> void:
+	var b: Dictionary = sim.layers.buildings[c]
+	sim.layers.set_building(c, {})
+	for m in b["delivered"]:
+		JobSystem.place_item_near(sim, c, m, int(b["delivered"][m]))
+
+
+static func _apply_move(sim: Simulation, cmd: Dictionary) -> bool:
+	var pawn: Pawn = sim.pawns.get(cmd["pawn"])
+	if pawn == null:
+		return false
+	sim.jobs.cancel(sim, pawn)
+	var target: Vector2i = cmd["target"]
+	if pawn.is_moving() and pawn.progress > 0.0:
+		# Termina el paso que está dando y sigue desde ahí.
+		var p := sim.pathfinder.find_path(pawn.next_cell(), target)
+		if p.is_empty():
+			return false
+		pawn.path = p
+	else:
+		pawn.progress = 0.0
+		var p := sim.pathfinder.find_path(pawn.cell, target)
+		if p.is_empty():
+			return false
+		pawn.path = p.slice(1)
+	pawn.forced = true
+	pawn.dirty = true
+	return true

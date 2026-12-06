@@ -7,6 +7,7 @@ signal map_loaded
 signal pawns_changed
 
 var map: WorldMap
+var layers := WorldLayers.new()
 var tick: int = 0
 var state: Dictionary = {}
 var pawns: Dictionary = {}  # id -> {name, cell, next, progress}
@@ -21,12 +22,17 @@ func apply_snapshot(snap: Dictionary) -> void:
 		pawns[int(d["id"])] = {
 			"name": d["name"],
 			"bio": d.get("bio", {}),
+			"job": JobSystem.label(d.get("job", {}), d.get("forced", false)),
+			"carry": d.get("carry", {}),
+			"priorities": d.get("priorities", {}),
 			"cell": d["cell"],
 			"next": path[0] if not path.is_empty() else d["cell"],
 			"progress": float(d.get("progress", 0.0)),
 		}
 	if snap.has("map") and not (snap["map"] as Dictionary).is_empty():
 		map = WorldMap.deserialize(snap["map"])
+		layers.map = map
+		layers.load_from(snap.get("layers", {}))
 		map_loaded.emit()
 	pawns_changed.emit()
 
@@ -41,8 +47,16 @@ func apply_tick(p_tick: int, p_state: Dictionary, pawn_changes: Array) -> void:
 		p["cell"] = ch["cell"]
 		p["next"] = ch["next"]
 		p["progress"] = ch["progress"]
+		for k in ["job", "carry", "priorities"]:
+			if ch.has(k):
+				p[k] = ch[k]
 	if not pawn_changes.is_empty():
 		pawns_changed.emit()
+
+
+func apply_world_changes(changes: Array) -> void:
+	if map != null:
+		layers.apply_changes(changes)
 
 
 ## Posición en tiles (con decimales) para dibujar.

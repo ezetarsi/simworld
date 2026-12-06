@@ -7,7 +7,10 @@ extends Node
 ## Para pruebas automáticas:
 ##   --quit-after-seconds=N  cierra solo (con error si había una prueba pendiente)
 ##   --test-move             el cliente manda a un colono a una celda y verifica que llegue
-##   --screenshot=ruta.png   guarda una captura de pantalla a los 3 segundos
+##   --screenshot=ruta.png   guarda una captura (a los 3 s, o --screenshot-after=N)
+##   --show-work             abre la grilla de prioridades al arrancar
+##   --test-work             el cliente arma órdenes de talar, un almacén y una pared, y espera que se construya
+##   --speed=1..3            velocidad inicial del servidor
 
 const LOG_EVERY_TICKS := 100  # 5 segundos a x1
 const SYNC_EVERY_TICKS := 2   # 10 veces por segundo a x1
@@ -25,6 +28,8 @@ var _status_label: Label
 var _time_label: Label
 var _hover_label: Label
 var _sheet: ColonistSheet
+var _work_panel: WorkPanel
+var _tool_buttons: Dictionary = {}
 var _test_target := Vector2i(-1, -1)
 var _test_pawn: int = -1
 
@@ -42,6 +47,9 @@ func _ready() -> void:
 	Net.status_changed.connect(_on_status_changed)
 	Net.snapshot_received.connect(_on_snapshot_received)
 	Net.tick_received.connect(_on_tick_received)
+	Net.world_changes_received.connect(func(ch: Array):
+		client.apply_world_changes(ch)
+		_check_test_work())
 	Net.command_received.connect(_on_command_received)
 	client.pawns_changed.connect(_check_test_move)
 
@@ -49,7 +57,7 @@ func _ready() -> void:
 		get_tree().create_timer(float(args["quit-after-seconds"])).timeout.connect(_on_quit_timer)
 
 	if args.has("screenshot"):
-		get_tree().create_timer(3.0).timeout.connect(func():
+		get_tree().create_timer(float(args.get("screenshot-after", 3.0))).timeout.connect(func():
 			var path := String(args["screenshot"])
 			var err := get_viewport().get_texture().get_image().save_png(path)
 			Log.info("main", "Captura guardada en %s (código %d)" % [path, err]))
@@ -95,8 +103,13 @@ func _start_server() -> void:
 	sim.new_game(Defs)
 	Log.info("sim", "Partida nueva con semilla %d: mapa %dx%d y %d colonos en %d ms" % [
 		seed_value, sim.map.width, sim.map.height, sim.pawns.size(), Time.get_ticks_msec() - t0])
+	clock.speed = int(args.get("speed", 1))
 	sim.movement.pawn_arrived.connect(func(p: Pawn):
-		Log.info("sim", "%s llegó a %s" % [p.name, p.cell]))
+		if p.forced:
+			Log.info("sim", "%s llegó a %s" % [p.name, p.cell]))
+	sim.jobs.job_done.connect(func(p: Pawn, job: Dictionary):
+		var where: Vector2i = job.get("target", job.get("dest", p.cell))
+		Log.info("trabajo", "%s terminó: %s en %s" % [p.name, JobSystem.label(job), where]))
 	var err := Net.host(int(args.get("port", Net.DEFAULT_PORT)))
 	if err != OK and DisplayServer.get_name() == "headless":
 		get_tree().quit(1)
@@ -104,6 +117,11 @@ func _start_server() -> void:
 	if view != null or _status_label != null:
 		# Anfitrión con pantalla: se ve a sí mismo como un cliente más.
 		client.apply_snapshot(sim.snapshot())
+		sim.collect_world_changes()
+		if args.has("test-work"):
+			_start_test_work()
+		if args.has("show-work"):
+			_work_panel.show()
 
 
 func _process(delta: float) -> void:
@@ -120,6 +138,11 @@ func _after_tick() -> void:
 		Log.info("sim", "tick %d | %s | jugadores %d" % [
 			t, TimeOfDaySystem.format_time(sim.state), Net.players.size()])
 	if t % SYNC_EVERY_TICKS == 0:
+		var world := sim.collect_world_changes()
+		if not world.is_empty():
+			Net.broadcast_world_changes(world)
+			client.apply_world_changes(world)
+			_check_test_work()
 		var changes := sim.collect_pawn_changes(t % FULL_SYNC_EVERY_TICKS == 0)
 		Net.broadcast_tick(t, sim.state, changes)
 		client.apply_tick(t, sim.state, changes)
@@ -153,6 +176,8 @@ func _on_snapshot_received(snap: Dictionary) -> void:
 		client.map.width if client.map else 0, client.map.height if client.map else 0, client.pawns.size()])
 	if args.has("test-move"):
 		_start_test_move()
+	if args.has("test-work"):
+		_start_test_work()
 
 
 func _on_tick_received(tick_count: int, state: Dictionary, pawn_changes: Array) -> void:
@@ -190,7 +215,61 @@ func _check_test_move() -> void:
 		get_tree().quit(0)
 
 
+var _test_walls: Array = []
+
+
+func _start_test_work() -> void:
+	var home: Vector2i = client.pawns[client.pawns.keys()[0]]["cell"]
+	var trees := []
+	for r in range(1, 30):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var c := home + Vector2i(dx, dy)
+				if maxi(absi(dx), absi(dy)) == r and client.map.in_bounds(c) \
+						and client.map.get_feature(c) == WorldMap.Feature.TREE and trees.size() < 3:
+					trees.append(c)
+	for t in trees:
+		Net.send_command(SimCommands.designate("cut", Rect2i(t, Vector2i.ONE)))
+	var zone := _free_client_rect(home, Vector2i(3, 3))
+	Net.send_command(SimCommands.stockpile(zone, true))
+	var wall := _free_client_rect(home + Vector2i(0, 4), Vector2i(2, 1))
+	_test_walls = [wall.position, wall.position + Vector2i(1, 0)]
+	Net.send_command(SimCommands.place_building("pared", _test_walls))
+	Log.info("prueba", "Órdenes: talar %s, almacén %s, paredes %s" % [trees, zone, _test_walls])
+
+
+func _free_client_rect(near: Vector2i, size: Vector2i) -> Rect2i:
+	for r in range(2, 30):
+		for c in [near + Vector2i(r, 0), near + Vector2i(-r, 0), near + Vector2i(0, r), near + Vector2i(0, -r)]:
+			var ok := true
+			for y in size.y:
+				for x in size.x:
+					var cc: Vector2i = c + Vector2i(x, y)
+					if not client.map.is_passable(cc) or client.map.get_feature(cc) != WorldMap.Feature.NONE \
+							or client.layers.buildings.has(cc) or client.layers.stockpile.has(cc):
+						ok = false
+			if ok:
+				return Rect2i(c, size)
+	return Rect2i(near, size)
+
+
+func _check_test_work() -> void:
+	if _test_walls.is_empty():
+		return
+	for c in _test_walls:
+		if not (client.layers.buildings.has(c) and client.layers.buildings[c]["built"]):
+			return
+	Log.info("prueba", "OK: paredes construidas en %s (tick %d). Madera en almacén: %d" % [
+		_test_walls, client.tick, client.layers.count_items("madera", true)])
+	_test_walls = []
+	get_tree().quit(0)
+
+
 func _on_quit_timer() -> void:
+	if not _test_walls.is_empty():
+		Log.error("prueba", "FALLA: las paredes no se terminaron a tiempo")
+		get_tree().quit(2)
+		return
 	if _test_pawn != -1:
 		Log.error("prueba", "FALLA: el colono no llegó a %s a tiempo" % _test_target)
 		get_tree().quit(2)
@@ -219,7 +298,7 @@ func _build_ui() -> void:
 	_hover_label = Label.new()
 	box.add_child(_hover_label)
 	var help := Label.new()
-	help.text = "WASD: mover cámara · Rueda: zoom · Clic izq.: elegir colono · Clic der.: mandarlo"
+	help.text = "WASD: cámara · Rueda: zoom · Clic izq.: elegir · Clic der.: mandar · Herramientas: arrastrar para marcar, Esc o clic der. para salir"
 	help.add_theme_font_size_override("font_size", 12)
 	box.add_child(help)
 	for l in [_status_label, _time_label, _hover_label, help]:
@@ -233,10 +312,53 @@ func _build_ui() -> void:
 	_sheet.offset_left = -ColonistSheet.WIDTH - 12
 	_sheet.offset_top = 12
 	layer.add_child(_sheet)
+	_build_toolbar(layer)
+	_work_panel = WorkPanel.new()
+	_work_panel.setup(client)
+	_work_panel.position = Vector2(16, 140)
+	layer.add_child(_work_panel)
 	view.selection_changed.connect(func(id: int):
 		_sheet.show_colonist(client.pawns.get(id, {}).get("bio", {})))
 	view.hovered_cell_changed.connect(func(c: Vector2i):
 		_hover_label.text = "%s %s" % [c, client.map.describe(c)] if client.map else "")
+
+
+const TOOLBAR := [
+	["select", "Seleccionar"], ["cut", "Talar"], ["mine", "Minar"], ["harvest", "Recolectar"],
+	["cancel", "Cancelar"], ["stockpile", "Almacén"], ["unstockpile", "Quitar almacén"],
+	["pared", "Pared"], ["puerta", "Puerta"], ["cama", "Cama"], ["fogata", "Fogata"],
+]
+
+
+func _build_toolbar(layer: CanvasLayer) -> void:
+	var bar := HBoxContainer.new()
+	bar.anchor_top = 1.0
+	bar.anchor_bottom = 1.0
+	bar.offset_top = -44
+	bar.offset_left = 12
+	bar.add_theme_constant_override("separation", 4)
+	layer.add_child(bar)
+	var group := ButtonGroup.new()
+	for t in TOOLBAR:
+		var b := Button.new()
+		b.text = t[1]
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = t[0] == "select"
+		b.focus_mode = Control.FOCUS_NONE
+		var tool_id: String = t[0]
+		b.pressed.connect(func(): view.set_tool(tool_id))
+		bar.add_child(b)
+		_tool_buttons[tool_id] = b
+	view.tool_changed.connect(func(t: String):
+		if _tool_buttons.has(t):
+			_tool_buttons[t].button_pressed = true)
+	var work_btn := Button.new()
+	work_btn.text = "Trabajos"
+	work_btn.toggle_mode = true
+	work_btn.focus_mode = Control.FOCUS_NONE
+	work_btn.toggled.connect(func(on: bool): _work_panel.visible = on)
+	bar.add_child(work_btn)
 
 
 func _build_menu() -> void:

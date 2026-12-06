@@ -13,6 +13,7 @@ var width: int = 0
 var height: int = 0
 var terrain := PackedByteArray()
 var features := PackedByteArray()
+var blocked: Dictionary = {}  # celdas tapadas por construcciones (paredes)
 
 
 func _init(w: int = 0, h: int = 0) -> void:
@@ -50,7 +51,8 @@ func is_passable(c: Vector2i) -> bool:
 	if not in_bounds(c):
 		return false
 	var f := get_feature(c)
-	return get_terrain(c) != Terrain.WATER and f != Feature.TREE and f != Feature.ROCK
+	return get_terrain(c) != Terrain.WATER and f != Feature.TREE and f != Feature.ROCK \
+		and not blocked.has(c)
 
 
 func move_cost(c: Vector2i) -> float:
@@ -78,6 +80,7 @@ func serialize() -> Dictionary:
 		"h": height,
 		"terrain": terrain.compress(FileAccess.COMPRESSION_DEFLATE),
 		"features": features.compress(FileAccess.COMPRESSION_DEFLATE),
+		"blocked": blocked.keys(),
 	}
 
 
@@ -86,4 +89,6 @@ static func deserialize(d: Dictionary) -> WorldMap:
 	var size := m.width * m.height
 	m.terrain = (d["terrain"] as PackedByteArray).decompress(size, FileAccess.COMPRESSION_DEFLATE)
 	m.features = (d["features"] as PackedByteArray).decompress(size, FileAccess.COMPRESSION_DEFLATE)
+	for c in d.get("blocked", []):
+		m.blocked[c] = true
 	return m

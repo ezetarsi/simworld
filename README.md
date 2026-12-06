@@ -39,11 +39,16 @@ godot --path . -- --host
 
 WASD o flechas: mover cámara · Rueda: zoom · Botón del medio: arrastrar · Clic izquierdo: elegir colono · Clic derecho: mandarlo a esa celda.
 
+Barra de herramientas (abajo): Talar, Minar, Recolectar, Cancelar, Almacén, Quitar almacén, Pared (marca el borde del área), Puerta, Cama, Fogata. Se arrastra con clic izquierdo; Esc o clic derecho vuelve a Seleccionar. "Trabajos" abre la grilla de prioridades (1 = primero, — = no lo hace).
+
 ## Pruebas automáticas
 
 - `--quit-after-ticks=N` (servidor) y `--quit-after-seconds=N` (cualquiera) cierran solos.
 - `--test-move` (cliente): manda a un colono a una celda cercana y cierra con código 0 cuando llega, o 2 si no llegó a tiempo.
-- `--screenshot=ruta.png`: guarda una captura a los 3 segundos.
+- `--test-work` (cliente o anfitrión): marca 3 árboles para talar, un almacén de 3x3 y 2 paredes; cierra con 0 cuando las paredes están construidas.
+- `--speed=1..3` (servidor o anfitrión): velocidad inicial.
+- `--screenshot=ruta.png` y `--screenshot-after=N`: guarda una captura (por defecto a los 3 segundos).
+- `--show-work`: abre la grilla de prioridades al arrancar.
 
 Los logs quedan en la consola y en `user://logs/godot.log`
 (en Windows: `%APPDATA%\Godot\app_userdata\Simworld\logs`).

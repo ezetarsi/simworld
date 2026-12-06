@@ -7,12 +7,13 @@ signal player_joined(peer_id: int, player_name: String)
 signal player_left(peer_id: int)
 signal snapshot_received(snapshot: Dictionary)
 signal tick_received(tick_count: int, state: Dictionary, pawn_changes: Array)
+signal world_changes_received(changes: Array)
 signal command_received(peer_id: int, cmd: Dictionary)
 signal command_rejected(reason: String)
 
 const DEFAULT_PORT := 24680
 const MAX_PLAYERS := 4
-const PROTOCOL_VERSION := 2
+const PROTOCOL_VERSION := 3
 
 var players: Dictionary = {}  # peer_id -> nombre
 var local_name: String = "Jugador"
@@ -70,6 +71,11 @@ func broadcast_tick(tick_count: int, state: Dictionary, pawn_changes: Array) -> 
 		_receive_tick.rpc_id(peer_id, tick_count, state, pawn_changes)
 
 
+func broadcast_world_changes(changes: Array) -> void:
+	for peer_id in players:
+		_receive_world_changes.rpc_id(peer_id, changes)
+
+
 func reject_command(peer_id: int, reason: String) -> void:
 	if peer_id == 1:
 		command_rejected.emit(reason)
@@ -86,6 +92,11 @@ func _receive_snapshot(snapshot: Dictionary) -> void:
 @rpc("authority", "call_remote", "unreliable_ordered")
 func _receive_tick(tick_count: int, state: Dictionary, pawn_changes: Array) -> void:
 	tick_received.emit(tick_count, state, pawn_changes)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_world_changes(changes: Array) -> void:
+	world_changes_received.emit(changes)
 
 
 @rpc("authority", "call_remote", "reliable")

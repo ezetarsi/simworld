@@ -18,7 +18,7 @@ func _ready() -> void:
 	add_theme_stylebox_override("panel", style)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(WIDTH - 28, 660)
+	scroll.custom_minimum_size = Vector2(WIDTH - 28, 610)
 	add_child(scroll)
 	_box = VBoxContainer.new()
 	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL

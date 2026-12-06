@@ -14,6 +14,8 @@ var selected: bool = false:
 		queue_redraw()
 
 var _label: Label
+var _status: Label
+var _carry_color := Color(0, 0, 0, 0)
 
 
 func setup(id: int, pawn_name: String, world_pos: Vector2) -> void:
@@ -29,7 +31,26 @@ func setup(id: int, pawn_name: String, world_pos: Vector2) -> void:
 	_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_label.add_theme_constant_override("outline_size", 4)
 	add_child(_label)
+	_status = Label.new()
+	_status.position = Vector2(-50, 12)
+	_status.size = Vector2(100, 14)
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status.add_theme_font_size_override("font_size", 9)
+	_status.add_theme_color_override("font_color", Color("d6dde4"))
+	_status.add_theme_color_override("font_outline_color", Color.BLACK)
+	_status.add_theme_constant_override("outline_size", 3)
+	add_child(_status)
 	queue_redraw()
+
+
+func set_status(job_text: String, carry: Dictionary) -> void:
+	_status.text = "" if job_text == "Libre" else job_text
+	var c := Color(0, 0, 0, 0)
+	if not carry.is_empty():
+		c = Color(String(Defs.get_def("items", carry["def"]).get("color", "ffffff")))
+	if c != _carry_color:
+		_carry_color = c
+		queue_redraw()
 
 
 func _process(delta: float) -> void:
@@ -43,3 +64,6 @@ func _draw() -> void:
 	draw_circle(Vector2(0, 3), 10, Color(0, 0, 0, 0.3))
 	draw_circle(Vector2.ZERO, 10, color)
 	draw_circle(Vector2(0, -4), 5, color.lightened(0.35))
+	if _carry_color.a > 0:
+		draw_rect(Rect2(Vector2(4, 0), Vector2(9, 9)), _carry_color)
+		draw_rect(Rect2(Vector2(4, 0), Vector2(9, 9)), Color.BLACK, false, 1.0)

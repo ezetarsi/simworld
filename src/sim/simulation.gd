@@ -16,6 +16,9 @@ var map: WorldMap
 var pathfinder := Pathfinder.new()
 var pawns: Dictionary = {}  # id -> Pawn, en orden de creación
 var movement := MovementSystem.new()
+var jobs := JobSystem.new()
+var layers: WorldLayers
+var defs  # base de definiciones (Defs en el juego)
 
 var _rngs: Dictionary = {}
 var _next_pawn_id: int = 1
@@ -25,6 +28,7 @@ var _pending_commands: Array[Dictionary] = []
 func _init(p_seed: int) -> void:
 	world_seed = p_seed
 	add_system(TimeOfDaySystem.new())
+	add_system(jobs)
 	add_system(movement)
 
 
@@ -41,9 +45,12 @@ func rng(stream_name: String) -> RandomNumberGenerator:
 
 ## Arma el mundo y los colonos iniciales. `defs` es la base de definiciones
 ## (el autoload Defs en el juego, una instancia propia en las pruebas).
-func new_game(defs, size: Vector2i = DEFAULT_MAP_SIZE) -> void:
+func new_game(p_defs, size: Vector2i = DEFAULT_MAP_SIZE) -> void:
+	defs = p_defs
 	map = WorldGen.generate(world_seed, size.x, size.y)
 	pathfinder.build(map)
+	layers = WorldLayers.new(map)
+	layers.record = true
 	var gen := ColonistGen.new(defs, rng("colonists"))
 	for cell in find_spawn_cells(STARTING_PAWNS):
 		spawn_pawn(gen.generate(), cell)
@@ -56,6 +63,7 @@ func spawn_pawn(bio: Dictionary, cell: Vector2i) -> Pawn:
 	p.bio = bio
 	p.name = String(bio.get("first_name", "Colono %d" % p.id))
 	p.cell = cell
+	p.priorities = JobSystem.default_priorities(defs, bio)
 	pawns[p.id] = p
 	return p
 
@@ -109,16 +117,22 @@ func collect_pawn_changes(everything: bool = false) -> Array:
 	return out
 
 
+## Cambios del mundo (objetos, órdenes, construcciones) desde la última llamada.
+func collect_world_changes() -> Array:
+	return layers.take_changes() if layers else []
+
+
 func snapshot() -> Dictionary:
 	## Foto completa para guardado y para jugadores que entran a mitad de partida.
 	var pawn_list := []
 	for pawn: Pawn in pawns.values():
 		pawn_list.append(pawn.to_dict())
 	return {
-		"version": 3,
+		"version": 4,
 		"seed": world_seed,
 		"tick": tick_count,
 		"state": state.duplicate(true),
 		"map": map.serialize() if map else {},
+		"layers": layers.serialize() if layers else {},
 		"pawns": pawn_list,
 	}

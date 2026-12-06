@@ -19,6 +19,8 @@ func _initialize() -> void:
 	_test_commands()
 	_test_snapshot_to_client()
 	_test_colonists()
+	_test_jobs()
+	_test_jobs_replicate_and_determinism()
 	if _defs_cache:
 		_defs_cache.free()
 	print("Pruebas: %d chequeos, %d fallas" % [_checks, _failures])
@@ -279,3 +281,158 @@ func _test_colonists() -> void:
 	var client := ClientState.new()
 	client.apply_snapshot(sim.snapshot())
 	check(client.pawns[1]["bio"] == p.bio, "el cliente recibe la bio completa")
+
+
+func _cells_with_feature(sim: Simulation, f: int, near: Vector2i, n: int) -> Array:
+	var out := []
+	for r in range(1, 40):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var c := near + Vector2i(dx, dy)
+				if sim.map.in_bounds(c) and sim.map.get_feature(c) == f and not sim.jobs._stand_next_to(sim, sim.pawns[1], c).is_empty():
+					out.append(c)
+					if out.size() >= n:
+						return out
+	return out
+
+
+func _free_rect(sim: Simulation, near: Vector2i, size: Vector2i) -> Rect2i:
+	for r in range(2, 30):
+		for c in [near + Vector2i(r, 0), near + Vector2i(-r, 0), near + Vector2i(0, r), near + Vector2i(0, -r)]:
+			var rect := Rect2i(c, size)
+			var ok := true
+			for y in range(rect.position.y, rect.end.y):
+				for x in range(rect.position.x, rect.end.x):
+					var cc := Vector2i(x, y)
+					if not SimCommands.can_place_building(sim, cc) or sim.layers.items.has(cc):
+						ok = false
+			if ok and not sim.pathfinder.find_path(sim.pawns[1].cell, rect.position).is_empty():
+				return rect
+	return Rect2i()
+
+
+func _run(sim: Simulation, ticks: int, until: Callable) -> int:
+	for i in ticks:
+		sim.step()
+		if until.call():
+			return i
+	return -1
+
+
+## Arma una colonia con órdenes de talar, recolectar, un almacén y una pared.
+func _setup_work_scenario(sim: Simulation) -> Dictionary:
+	var home: Vector2i = sim.pawns[1].cell
+	var trees := _cells_with_feature(sim, WorldMap.Feature.TREE, home, 3)
+	var bushes := _cells_with_feature(sim, WorldMap.Feature.BERRY_BUSH, home, 1)
+	for t in trees:
+		sim.queue_command(SimCommands.designate("cut", Rect2i(t, Vector2i.ONE)), 1)
+	for b in bushes:
+		sim.queue_command(SimCommands.designate("harvest", Rect2i(b, Vector2i.ONE)), 1)
+	sim.step()
+	var zone := _free_rect(sim, home, Vector2i(3, 3))
+	sim.queue_command(SimCommands.stockpile(zone, true), 1)
+	sim.step()
+	var wall_rect := _free_rect(sim, home + Vector2i(0, 4), Vector2i(2, 1))
+	var wall_cells := [wall_rect.position, wall_rect.position + Vector2i(1, 0)]
+	sim.queue_command(SimCommands.place_building("pared", wall_cells), 1)
+	return {"trees": trees, "bushes": bushes, "zone": zone, "walls": wall_cells}
+
+
+func _test_jobs() -> void:
+	var sim := _new_sim(77)
+	var defs := _defs()
+	check(defs.count("work_types") == 5, "hay 5 tipos de trabajo")
+	for p: Pawn in sim.pawns.values():
+		for w in p.priorities:
+			var skill: String = defs.get_def("work_types", w).get("skill", "")
+			if skill in p.bio["disabled"]:
+				check(p.priorities[w] == 0, "%s no hace %s porque su pasado lo bloquea" % [p.name, w])
+	var sc := _setup_work_scenario(sim)
+	check(sc["trees"].size() == 3, "hay 3 árboles para talar")
+	check(sc["zone"].size != Vector2i.ZERO, "hay lugar para un almacén")
+	sim.step()
+	check(sim.layers.designations.size() == 4, "4 órdenes de trabajo marcadas (%d)" % sim.layers.designations.size())
+	check(sim.layers.stockpile.size() == 9, "almacén de 3x3")
+	check(sim.layers.buildings.size() == 2, "2 planos de pared")
+
+	# A los pocos ticks, colonos distintos toman tareas distintas.
+	_run(sim, 15, func(): return false)
+	var targets := {}
+	var busy := 0
+	for p: Pawn in sim.pawns.values():
+		if not p.job.is_empty():
+			busy += 1
+			var key = p.job.get("target", p.job.get("from"))
+			check(not targets.has(key), "dos colonos no toman la misma tarea")
+			targets[key] = true
+	check(busy >= 2, "al menos 2 colonos trabajando (%d)" % busy)
+
+	var walls: Array = sc["walls"]
+	var done_at := _run(sim, 6000, func():
+		return sim.layers.designations.is_empty() and walls.all(func(c): return sim.layers.buildings.has(c) and sim.layers.buildings[c]["built"]))
+	check(done_at != -1, "se talan los árboles, se recolecta y se construyen las paredes (tick %d)" % sim.tick_count)
+	for t in sc["trees"]:
+		check(sim.map.get_feature(t) == WorldMap.Feature.NONE, "el árbol en %s ya no está" % t)
+	for w in walls:
+		check(not sim.pathfinder.is_walkable(w), "la pared en %s bloquea el paso" % w)
+	var wood_total := sim.layers.count_items("madera") + _carried(sim, "madera")
+	check(wood_total == 3 * 25 - 2 * 5, "la madera se conserva: 75 talada - 10 usada = %d" % wood_total)
+	# Con tiempo, todo lo suelto termina en el almacén.
+	_run(sim, 4000, func(): return sim.layers.count_items("madera", true) == wood_total and sim.layers.count_items("bayas", true) == 10)
+	check(sim.layers.count_items("madera", true) == wood_total, "toda la madera llegó al almacén (%d de %d)" % [sim.layers.count_items("madera", true), wood_total])
+	check(sim.layers.count_items("bayas", true) == 10, "las bayas llegaron al almacén")
+	var idle := 0
+	for p: Pawn in sim.pawns.values():
+		idle += 1 if p.job.is_empty() and p.carry.is_empty() else 0
+	check(idle == sim.pawns.size(), "sin tareas pendientes, todos quedan libres")
+	check(sim.jobs.reserved_targets.is_empty() and sim.jobs.reserved_items.is_empty(), "no quedan reservas colgadas")
+
+	# Prioridad 0: no lo hace. Orden directa: deja lo que estaba haciendo.
+	var pawn: Pawn = sim.pawns[1]
+	check(sim.queue_command(SimCommands.set_priority(1, "talar", 0), 1) == "", "se puede apagar un trabajo")
+	sim.step()
+	check(pawn.priorities["talar"] == 0, "prioridad aplicada")
+	check(sim.queue_command(SimCommands.set_priority(1, "volar", 2), 1) != "", "rechaza trabajos desconocidos")
+
+	# Cancelar un plano devuelve lo entregado.
+	var bp_rect := _free_rect(sim, pawn.cell, Vector2i(1, 1))
+	sim.queue_command(SimCommands.place_building("cama", [bp_rect.position]), 1)
+	_run(sim, 1500, func(): return sim.layers.buildings.has(bp_rect.position) and sim.layers.buildings[bp_rect.position]["delivered"].get("madera", 0) > 0)
+	var before := sim.layers.count_items("madera")
+	var delivered: int = sim.layers.buildings[bp_rect.position]["delivered"].get("madera", 0)
+	sim.queue_command(SimCommands.designate("cancel", bp_rect), 1)
+	sim.step()
+	check(not sim.layers.buildings.has(bp_rect.position), "el plano se cancela")
+	check(sim.layers.count_items("madera") + _carried(sim, "madera") >= before + delivered, "cancelar devuelve la madera entregada")
+
+
+func _carried(sim: Simulation, def_id: String) -> int:
+	var n := 0
+	for p: Pawn in sim.pawns.values():
+		if p.carry.get("def", "") == def_id:
+			n += int(p.carry["count"])
+	return n
+
+
+func _test_jobs_replicate_and_determinism() -> void:
+	var a := _new_sim(31)
+	var b := _new_sim(31)
+	var client := ClientState.new()
+	client.apply_snapshot(a.snapshot())
+	a.collect_world_changes()
+	_setup_work_scenario(a)
+	_setup_work_scenario(b)
+	for i in 1500:
+		a.step()
+		b.step()
+		client.apply_world_changes(a.collect_world_changes())
+		client.apply_tick(a.tick_count, a.state, a.collect_pawn_changes())
+	check(a.layers.serialize() == b.layers.serialize(), "misma semilla y mismas órdenes: mismo mundo")
+	var same_pawns := true
+	for id in a.pawns:
+		same_pawns = same_pawns and a.pawns[id].to_dict() == b.pawns[id].to_dict()
+	check(same_pawns, "misma semilla y mismas órdenes: mismos colonos")
+	check(client.layers.serialize() == a.layers.serialize(), "el cliente tiene el mismo mundo que el servidor")
+	check(client.map.features == a.map.features and client.map.blocked == a.map.blocked, "el cliente ve los árboles talados y las paredes")

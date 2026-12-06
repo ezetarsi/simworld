@@ -1,0 +1,7 @@
+[
+  {"id": "construir", "name": "Construir", "skill": "construccion", "order": 1},
+  {"id": "talar", "name": "Talar", "skill": "cultivo", "order": 2},
+  {"id": "recolectar", "name": "Recolectar", "skill": "cultivo", "order": 3},
+  {"id": "minar", "name": "Minar", "skill": "mineria", "order": 4},
+  {"id": "acarrear", "name": "Acarrear", "order": 5}
+]
