@@ -9,16 +9,12 @@ var _grid: GridContainer
 
 func setup(p_client: ClientState) -> void:
 	client = p_client
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.08, 0.09, 0.11, 0.94)
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(12)
-	add_theme_stylebox_override("panel", style)
 	var box := VBoxContainer.new()
 	add_child(box)
 	var title := Label.new()
 	title.text = "Prioridades de trabajo (1 = primero, clic para cambiar)"
-	title.add_theme_font_size_override("font_size", 13)
+	title.theme_type_variation = "TitleLabel"
+	title.add_theme_font_size_override("font_size", 15)
 	box.add_child(title)
 	_grid = GridContainer.new()
 	_grid.add_theme_constant_override("h_separation", 6)

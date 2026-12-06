@@ -21,6 +21,9 @@ extends Node
 ##   --possess-first         (anfitrión) arranca encarnando al primer colono
 ##   --select-wounded        antes de la captura elige al colono más herido y centra la cámara
 ##   --predator-at=N         (anfitrión o servidor) suelta un rastrero en el tick N
+##   --showcase              (anfitrión o servidor) arma al toque una base de muestra para capturas:
+##                           cuarto de madera con puerta y camas, pared de piedra, fogata, mesa,
+##                           almacén con objetos, órdenes y un plano a medio hacer
 
 const LOG_EVERY_TICKS := 100  # 5 segundos a x1
 const SYNC_EVERY_TICKS := 2   # 10 veces por segundo a x1
@@ -61,6 +64,7 @@ var _research_panel: PanelContainer
 var _research_box: VBoxContainer
 var _pause_label: Label
 var _goals_label: RichTextLabel
+var _showcase_center := Vector2i(-1, -1)
 
 
 func _ready() -> void:
@@ -170,6 +174,8 @@ func _start_server() -> void:
 	sim.jobs.job_done.connect(func(p: Pawn, job: Dictionary):
 		var where: Vector2i = job.get("target", job.get("dest", p.cell))
 		Log.info("trabajo", "%s terminó: %s en %s" % [p.name, JobSystem.label(job), where]))
+	if args.has("showcase") and not args.has("load"):
+		_build_showcase()
 	if args.has("demo") and not args.has("load"):
 		var home: Vector2i = sim.pawns[1].cell
 		for cmd in [SimCommands.designate("harvest", Rect2i(home - Vector2i(20, 20), Vector2i(40, 40))),
@@ -188,6 +194,8 @@ func _start_server() -> void:
 		sim.add_player(1, Net.local_name)
 		client.apply_snapshot(sim.snapshot())
 		sim.collect_world_changes()
+		if _showcase_center != Vector2i(-1, -1) and view != null:
+			view.camera.position = WorldView.cell_to_world(Vector2(_showcase_center))
 		if args.has("test-work"):
 			_start_test_work()
 		if args.has("show-work"):
@@ -196,6 +204,83 @@ func _start_server() -> void:
 			Net.send_command(SimCommands.possess(sim.pawns.keys()[0]))
 		if args.has("test-possess"):
 			_start_test_possess()
+
+
+## Base de muestra (sólo para probar el arte): todo ya construido al lado del grupo.
+func _build_showcase() -> void:
+	var home: Vector2i = sim.pawns.values()[0].cell
+	var origin := home + Vector2i(-6, -9)
+	# Buscamos un rectángulo de 14x9 sin agua cerca del grupo.
+	for r in range(0, 30):
+		var found := false
+		for c in [home + Vector2i(-6 + r, -9), home + Vector2i(-6 - r, -9), home + Vector2i(-6, -9 + r), home + Vector2i(-6, -9 - r)]:
+			var ok := true
+			for y in 9:
+				for x in 14:
+					var cc: Vector2i = c + Vector2i(x, y)
+					if not sim.map.in_bounds(cc) or sim.map.get_terrain(cc) == WorldMap.Terrain.WATER:
+						ok = false
+			if ok:
+				origin = c
+				found = true
+				break
+		if found:
+			break
+	var L := sim.layers
+	for y in 9:
+		for x in 14:
+			var cc := origin + Vector2i(x, y)
+			if sim.map.get_feature(cc) != WorldMap.Feature.NONE:
+				L.set_feature(cc, WorldMap.Feature.NONE)
+	var built := func(c: Vector2i, def_id: String) -> void:
+		L.set_building(c, {"def": def_id, "built": true, "progress": 1.0, "delivered": {}})
+		if def_id in ["pared", "pared_piedra"]:
+			L.set_blocked(c, true)
+	# Cuarto de madera de 6x5 con puerta abajo y dos camas.
+	for y in 5:
+		for x in 6:
+			if x == 0 or y == 0 or x == 5 or y == 4:
+				built.call(origin + Vector2i(x, y), "puerta" if (x == 2 and y == 4) else "pared")
+	built.call(origin + Vector2i(1, 1), "cama")
+	built.call(origin + Vector2i(2, 1), "cama")
+	built.call(origin + Vector2i(4, 2), "mesa_investigacion")
+	# Pared de piedra en L y fogata al lado.
+	for x in 4:
+		built.call(origin + Vector2i(8 + x, 0), "pared_piedra")
+	built.call(origin + Vector2i(11, 1), "pared_piedra")
+	built.call(origin + Vector2i(11, 2), "pared_piedra")
+	built.call(origin + Vector2i(8, 3), "fogata")
+	# Almacén con un poco de todo.
+	var defs := ["madera", "piedra", "bayas", "comida", "carne"]
+	for i in 6:
+		var c := origin + Vector2i(i % 3, 6 + i / 3)
+		L.set_stockpile(c, true)
+		if i < defs.size():
+			L.set_item(c, {"def": defs[i], "count": [40, 12, 20, 6, 9][i]})
+	L.set_stockpile(origin + Vector2i(3, 6), true)
+	L.set_stockpile(origin + Vector2i(3, 7), true)
+	# Un plano a medio hacer y órdenes alrededor.
+	L.set_building(origin + Vector2i(6, 6), {"def": "pared", "built": false, "progress": 0.45, "delivered": {}})
+	L.set_building(origin + Vector2i(7, 6), {"def": "pared", "built": false, "progress": 0.0, "delivered": {}})
+	var marked := 0
+	for y in range(-8, 16):
+		for x in range(-8, 22):
+			var cc := origin + Vector2i(x, y)
+			if marked >= 6 or not sim.map.in_bounds(cc):
+				continue
+			match sim.map.get_feature(cc):
+				WorldMap.Feature.TREE:
+					if marked < 3:
+						L.set_designation(cc, "cut")
+						marked += 1
+				WorldMap.Feature.ROCK:
+					L.set_designation(cc, "mine")
+					marked += 1
+				WorldMap.Feature.BERRY_BUSH:
+					L.set_designation(cc, "harvest")
+					marked += 1
+	_showcase_center = origin + Vector2i(6, 4)
+	Log.info("main", "Base de muestra armada en %s" % origin)
 
 
 func _process(delta: float) -> void:
@@ -477,60 +562,95 @@ func _on_quit_timer() -> void:
 		get_tree().quit(0)
 
 
-# --- Interfaz mínima ---
+# --- Interfaz ---
+
+var _colonist_bar: ColonistBar
+var _day_icon: TextureRect
+var _event_box: VBoxContainer
+var _alert_box: VBoxContainer
+var _seen_events := 0
+
+
+func _hud_label(size := 14, variation := "HudLabel") -> Label:
+	var l := Label.new()
+	l.theme_type_variation = variation
+	l.add_theme_font_size_override("font_size", size)
+	return l
+
 
 func _build_ui() -> void:
+	get_tree().root.theme = UITheme.build()
 	view = WorldView.new()
 	add_child(view)
 	view.setup(client)
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	# Arriba a la izquierda: reloj, clima, estado de la conexión y objetivos.
 	var box := VBoxContainer.new()
-	box.position = Vector2(16, 12)
+	box.position = Vector2(10, 10)
+	box.add_theme_constant_override("separation", 6)
 	layer.add_child(box)
-	_status_label = Label.new()
+	var clock := PanelContainer.new()
+	clock.theme_type_variation = "HudPanel"
+	box.add_child(clock)
+	var cbox := VBoxContainer.new()
+	cbox.add_theme_constant_override("separation", 0)
+	clock.add_child(cbox)
+	var crow := HBoxContainer.new()
+	crow.add_theme_constant_override("separation", 6)
+	cbox.add_child(crow)
+	_day_icon = TextureRect.new()
+	_day_icon.texture = Art.ui_icon("sun")
+	_day_icon.custom_minimum_size = Vector2(32, 32)
+	_day_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_day_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	crow.add_child(_day_icon)
+	_time_label = _hud_label(16, "Label")
+	_time_label.add_theme_font_override("font", UITheme.font_bold)
+	crow.add_child(_time_label)
+	_status_label = _hud_label(11, "MutedLabel")
 	_status_label.text = "Sin conexión"
-	box.add_child(_status_label)
-	_time_label = Label.new()
-	box.add_child(_time_label)
-	_hover_label = Label.new()
-	box.add_child(_hover_label)
-	var help := Label.new()
-	help.text = "WASD: cámara (encarnado: caminar) · Rueda: zoom · Clic izq.: elegir · Clic der.: mandar / actuar · E: encarnar o soltar · Espacio: pausa · 1-3: velocidad"
-	help.add_theme_font_size_override("font_size", 12)
-	box.add_child(help)
-	for l in [_status_label, _time_label, _hover_label, help]:
-		l.add_theme_color_override("font_outline_color", Color.BLACK)
-		l.add_theme_constant_override("outline_size", 4)
-	_menu = VBoxContainer.new()
-	box.add_child(_menu)
-	_sheet = ColonistSheet.new()
-	_sheet.anchor_left = 1.0
-	_sheet.anchor_right = 1.0
-	_sheet.offset_left = -ColonistSheet.WIDTH - 12
-	_sheet.offset_top = 12
-	layer.add_child(_sheet)
-	_build_toolbar(layer)
-	_work_panel = WorkPanel.new()
-	_work_panel.setup(client)
-	_work_panel.position = Vector2(16, 140)
-	layer.add_child(_work_panel)
-	view.selection_changed.connect(func(id: int):
-		_sheet.show_colonist(client.pawns.get(id, {})))
-	_build_alerts(layer)
-	_build_modes(layer)
-	_build_research(layer)
+	cbox.add_child(_status_label)
+	_hover_label = _hud_label(11, "MutedLabel")
+	cbox.add_child(_hover_label)
+	var goals := PanelContainer.new()
+	goals.theme_type_variation = "HudPanel"
+	box.add_child(goals)
 	_goals_label = RichTextLabel.new()
 	_goals_label.bbcode_enabled = true
 	_goals_label.fit_content = true
 	_goals_label.scroll_active = false
-	_goals_label.custom_minimum_size = Vector2(300, 0)
+	_goals_label.custom_minimum_size = Vector2(250, 0)
 	_goals_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_goals_label.add_theme_font_size_override("normal_font_size", 12)
-	_goals_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_goals_label.add_theme_constant_override("outline_size", 4)
-	box.add_child(_goals_label)
+	_goals_label.add_theme_font_size_override("normal_font_size", 13)
+	_goals_label.add_theme_font_size_override("bold_font_size", 13)
+	goals.add_child(_goals_label)
+	_menu = VBoxContainer.new()
+	box.add_child(_menu)
+
+	_sheet = ColonistSheet.new()
+	_sheet.anchor_left = 1.0
+	_sheet.anchor_right = 1.0
+	_sheet.offset_left = -ColonistSheet.WIDTH - 10
+	_sheet.offset_top = 10
+	layer.add_child(_sheet)
+	_build_toolbar(layer)
+	_work_panel = WorkPanel.new()
+	_work_panel.setup(client)
+	_work_panel.anchor_top = 1.0
+	_work_panel.anchor_bottom = 1.0
+	_work_panel.offset_left = 290
+	_work_panel.offset_top = -470
+	layer.add_child(_work_panel)
+	view.selection_changed.connect(func(id: int):
+		_sheet.show_colonist(client.pawns.get(id, {}))
+		if _colonist_bar:
+			_colonist_bar.selected_id = id
+			_colonist_bar.refresh())
+	_build_alerts(layer)
+	_build_modes(layer)
+	_build_research(layer)
 	if args.has("show-research"):
 		_research_panel.show()
 		_refresh_research()
@@ -541,171 +661,298 @@ func _build_ui() -> void:
 		_refresh_alerts()
 		_refresh_players()
 		_refresh_goals()
+		_colonist_bar.refresh()
 		if _research_panel.visible:
 			_refresh_research()
 		if view.selected_id != -1 and _sheet.visible:
 			_sheet.show_colonist(client.pawns.get(view.selected_id, {})))
 	add_child(refresh)
 	view.hovered_cell_changed.connect(func(c: Vector2i):
-		_hover_label.text = "%s %s" % [c, client.map.describe(c)] if client.map else "")
+		_hover_label.text = "%s  %s" % [client.map.describe(c), c] if client.map and client.map.in_bounds(c) else "")
 
 
 const TOOLBAR := [
-	["select", "Elegir"], ["cut", "Talar"], ["mine", "Minar"], ["harvest", "Recolectar"],
-	["cancel", "Cancelar"], ["stockpile", "Almacén"], ["unstockpile", "Quitar alm."],
-	["pared", "Pared"], ["puerta", "Puerta"], ["cama", "Cama"], ["fogata", "Fogata"],
-	["mesa_investigacion", "Mesa invest."], ["pared_piedra", "Pared piedra"],
+	["Órdenes", [["select", "Elegir", "Elegir y mandar colonos (Esc)"], ["cut", "Talar", "Marcar árboles para talar"],
+		["mine", "Minar", "Marcar rocas para picar"], ["harvest", "Juntar", "Marcar arbustos para recolectar bayas"],
+		["cancel", "Cancelar", "Quitar órdenes del área"]]],
+	["Zonas", [["stockpile", "Almacén", "Zona donde se guardan las cosas"], ["unstockpile", "Quitar", "Borrar zona de almacén"]]],
+	["Construir", [["pared", "Pared", "Pared de madera (marcá el borde del cuarto)"],
+		["pared_piedra", "Piedra", "Pared de piedra (requiere Albañilería)"], ["puerta", "Puerta", "Puerta de madera"],
+		["cama", "Cama", "Cama: se duerme y se cura mejor"], ["fogata", "Fogata", "Calor, luz y cocina"],
+		["mesa_investigacion", "Mesa", "Mesa de investigación"]]],
 ]
 
 
+func _tool_button(icon: String, text: String, tip: String) -> Button:
+	var b := Button.new()
+	b.theme_type_variation = "IconButton"
+	b.icon = Art.ui_icon(icon)
+	b.text = text
+	b.tooltip_text = tip
+	b.expand_icon = false
+	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.custom_minimum_size = Vector2(56, 58)
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_constant_override("icon_max_width", 32)
+	b.pressed.connect(Sfx.ui_click)
+	return b
+
+
 func _build_toolbar(layer: CanvasLayer) -> void:
+	var panel := PanelContainer.new()
+	panel.theme_type_variation = "HudPanel"
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 1.0
+	panel.anchor_bottom = 1.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_bottom = -6
+	layer.add_child(panel)
 	var bar := HBoxContainer.new()
-	bar.anchor_top = 1.0
-	bar.anchor_bottom = 1.0
-	bar.offset_top = -44
-	bar.offset_left = 12
 	bar.add_theme_constant_override("separation", 3)
-	layer.add_child(bar)
-	bar.child_entered_tree.connect(func(n: Node):
-		if n is Button:
-			n.add_theme_font_size_override("font_size", 13))
+	panel.add_child(bar)
 	var group := ButtonGroup.new()
-	for t in TOOLBAR:
-		var b := Button.new()
-		b.text = t[1]
-		b.toggle_mode = true
-		b.button_group = group
-		b.button_pressed = t[0] == "select"
-		b.focus_mode = Control.FOCUS_NONE
-		var tool_id: String = t[0]
-		b.pressed.connect(func(): view.set_tool(tool_id))
-		bar.add_child(b)
-		_tool_buttons[tool_id] = b
+	for g in TOOLBAR:
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 1)
+		var head := Label.new()
+		head.text = g[0].to_upper()
+		head.theme_type_variation = "MutedLabel"
+		head.add_theme_font_size_override("font_size", 10)
+		head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col.add_child(head)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 2)
+		col.add_child(row)
+		for t in g[1]:
+			var b := _tool_button(t[0], t[1], t[2])
+			b.toggle_mode = true
+			b.button_group = group
+			b.button_pressed = t[0] == "select"
+			var tool_id: String = t[0]
+			b.pressed.connect(func(): view.set_tool(tool_id))
+			row.add_child(b)
+			_tool_buttons[tool_id] = b
+		bar.add_child(col)
+		bar.add_child(VSeparator.new())
 	view.tool_changed.connect(func(t: String):
 		if _tool_buttons.has(t):
 			_tool_buttons[t].button_pressed = true)
-	var work_btn := Button.new()
-	work_btn.text = "Trabajos"
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 1)
+	var head := Label.new()
+	head.text = "COLONIA"
+	head.theme_type_variation = "MutedLabel"
+	head.add_theme_font_size_override("font_size", 10)
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(head)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 2)
+	col.add_child(row)
+	bar.add_child(col)
+	var work_btn := _tool_button("work", "Trabajos", "Prioridades de trabajo de cada colono")
 	work_btn.toggle_mode = true
-	work_btn.focus_mode = Control.FOCUS_NONE
-	work_btn.toggled.connect(func(on: bool): _work_panel.visible = on)
-	bar.add_child(work_btn)
-	var res_btn := Button.new()
-	res_btn.text = "Investigación"
+	work_btn.toggled.connect(func(on: bool):
+		_work_panel.visible = on
+		if on:
+			Sfx.play("ui_open", null, 0.5))
+	row.add_child(work_btn)
+	var res_btn := _tool_button("mesa_investigacion", "Investigar", "Proyectos de investigación")
 	res_btn.toggle_mode = true
-	res_btn.focus_mode = Control.FOCUS_NONE
 	res_btn.toggled.connect(func(on: bool):
 		_research_panel.visible = on
 		if on:
+			Sfx.play("ui_open", null, 0.5)
 			_refresh_research())
-	bar.add_child(res_btn)
+	row.add_child(res_btn)
 	if sim != null or args.has("host") or not args.has("connect"):
-		var save_btn := Button.new()
-		save_btn.text = "Guardar"
-		save_btn.focus_mode = Control.FOCUS_NONE
-		save_btn.tooltip_text = "Guarda la partida (F5 guarda rápido). Sólo el anfitrión."
+		var save_btn := _tool_button("save", "Guardar", "Guarda la partida (F5 guarda rápido). Sólo el anfitrión.")
 		save_btn.pressed.connect(func():
 			if sim != null:
 				_save_game("%s/partida_%s.sav" % [SAVE_DIR, Time.get_datetime_string_from_system().replace(":", "-")])
 			else:
 				_show_toast("Sólo el anfitrión puede guardar"))
-		bar.add_child(save_btn)
-	var pred_btn := Button.new()
-	pred_btn.text = "Rastrero"
-	pred_btn.tooltip_text = "Prueba: suelta un depredador en el borde del mapa"
-	pred_btn.focus_mode = Control.FOCUS_NONE
+		row.add_child(save_btn)
+	var pred_btn := _tool_button("predator", "Rastrero", "Prueba: suelta un depredador en el borde del mapa")
 	pred_btn.pressed.connect(func(): Net.send_command(SimCommands.spawn_animal("rastrero")))
-	bar.add_child(pred_btn)
+	row.add_child(pred_btn)
 
 
-## Alertas fijas (sangrando, caído, muerto) y últimos sucesos, abajo a la izquierda sobre la barra.
+## Sucesos (tarjetas que aparecen y se apagan) y alertas fijas, abajo a la izquierda.
 func _build_alerts(layer: CanvasLayer) -> void:
 	var box := VBoxContainer.new()
 	box.anchor_top = 1.0
 	box.anchor_bottom = 1.0
-	box.offset_left = 12
-	box.offset_top = -240
-	box.offset_bottom = -52
-	box.custom_minimum_size = Vector2(420, 0)
+	box.offset_left = 10
+	box.offset_top = -420
+	box.offset_bottom = -92
+	box.custom_minimum_size = Vector2(380, 0)
 	box.alignment = BoxContainer.ALIGNMENT_END
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 4)
 	layer.add_child(box)
+	_event_box = VBoxContainer.new()
+	_event_box.add_theme_constant_override("separation", 3)
+	_event_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_event_box)
+	_alert_box = VBoxContainer.new()
+	_alert_box.add_theme_constant_override("separation", 3)
+	_alert_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_alert_box)
+	# Compatibilidad: estas etiquetas existen pero ya no se muestran.
 	_events_label = Label.new()
-	_events_label.add_theme_font_size_override("font_size", 13)
-	_events_label.add_theme_color_override("font_color", Color(0.9, 0.88, 0.8))
-	_events_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_events_label.add_theme_constant_override("outline_size", 4)
-	box.add_child(_events_label)
 	_alerts_label = RichTextLabel.new()
-	_alerts_label.bbcode_enabled = true
-	_alerts_label.fit_content = true
-	_alerts_label.scroll_active = false
-	_alerts_label.custom_minimum_size = Vector2(420, 0)
-	_alerts_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_alerts_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_alerts_label.add_theme_constant_override("outline_size", 4)
-	box.add_child(_alerts_label)
-	client.layers.event_logged.connect(func(_t: String): _refresh_alerts())
+	client.layers.event_logged.connect(func(t: String):
+		_add_event_card(t)
+		_refresh_alerts())
 
 
-## Modo (Supervisor / Encarnado), velocidad compartida y lista de jugadores, arriba al centro.
+func _event_icon(text: String) -> String:
+	var t := text.to_lower()
+	if "rastrero" in t or "depredador" in t or "ataca" in t:
+		return "predator"
+	if "murió" in t or "muerto" in t:
+		return "skull"
+	if "frío" in t or "helada" in t:
+		return "temp"
+	if "cápsula" in t or "suministro" in t:
+		return "stockpile"
+	if "hongo" in t or "plaga" in t:
+		return "harvest"
+	if "errante" in t or "quedarse" in t or "llegó" in t:
+		return "colonist"
+	if "investig" in t:
+		return "mesa_investigacion"
+	if "guard" in t:
+		return "save"
+	return "star"
+
+
+func _card(icon: String, text: String, tint: Color) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.theme_type_variation = "HudPanel"
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(row)
+	var ic := TextureRect.new()
+	ic.texture = Art.ui_icon(icon)
+	ic.custom_minimum_size = Vector2(32, 32)
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	row.add_child(ic)
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(320, 0)
+	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_color_override("font_color", tint)
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	return card
+
+
+func _add_event_card(text: String) -> void:
+	if _event_box == null:
+		return
+	var icon := _event_icon(text)
+	var threat := icon in ["predator", "skull"]
+	var card := _card(icon, text, UITheme.BAD if threat else UITheme.TEXT)
+	card.modulate.a = 0.0
+	_event_box.add_child(card)
+	while _event_box.get_child_count() > 4:
+		_event_box.get_child(0).queue_free()
+		_event_box.remove_child(_event_box.get_child(0))
+	var tw := card.create_tween()
+	tw.tween_property(card, "modulate:a", 1.0, 0.35)
+	tw.tween_interval(14.0)
+	tw.tween_property(card, "modulate:a", 0.0, 1.5)
+	tw.tween_callback(card.queue_free)
+	if view and view.client.map:
+		Sfx.play("alert" if threat else "event", null, 0.7, 0.0)
+
+
+## Modo (Supervisor / Encarnado), velocidad compartida, jugadores y retratos, arriba al centro.
 func _build_modes(layer: CanvasLayer) -> void:
 	var top := VBoxContainer.new()
 	top.anchor_left = 0.5
 	top.anchor_right = 0.5
-	top.offset_left = -230
-	top.offset_right = 230
+	top.offset_left = -300
+	top.offset_right = 300
 	top.offset_top = 8
 	top.alignment = BoxContainer.ALIGNMENT_BEGIN
+	top.add_theme_constant_override("separation", 4)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(top)
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(center)
+	var panel := PanelContainer.new()
+	panel.theme_type_variation = "HudPanel"
+	center.add_child(panel)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 4)
-	top.add_child(row)
+	panel.add_child(row)
 	_mode_label = Label.new()
 	_mode_label.text = "Supervisor"
-	_mode_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_mode_label.add_theme_constant_override("outline_size", 4)
+	_mode_label.add_theme_font_override("font", UITheme.font_bold)
+	_mode_label.add_theme_color_override("font_color", UITheme.TITLE)
 	row.add_child(_mode_label)
 	_possess_btn = Button.new()
 	_possess_btn.text = "Encarnar (E)"
+	_possess_btn.icon = Art.ui_icon("possess")
 	_possess_btn.focus_mode = Control.FOCUS_NONE
-	_possess_btn.pressed.connect(_toggle_possess)
+	_possess_btn.pressed.connect(func():
+		Sfx.ui_click()
+		_toggle_possess())
 	row.add_child(_possess_btn)
-	var sep := VSeparator.new()
-	row.add_child(sep)
+	row.add_child(VSeparator.new())
 	for i in 4:
 		var b := Button.new()
-		b.text = ["II", "x1", "x2", "x3"][i]
+		b.theme_type_variation = "IconButton"
+		b.icon = Art.ui_icon(["pause", "play1", "play2", "play3"][i])
 		b.toggle_mode = true
 		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(32, 30)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.tooltip_text = "Pausa (Espacio)" if i == 0 else "Velocidad %d (tecla %d)" % [i, i]
 		var v := i
-		b.pressed.connect(func(): Net.send_command(SimCommands.set_speed(v)))
+		b.pressed.connect(func():
+			Sfx.ui_click()
+			Net.send_command(SimCommands.set_speed(v)))
 		row.add_child(b)
 		_speed_buttons.append(b)
 	_players_label = RichTextLabel.new()
 	_players_label.bbcode_enabled = true
 	_players_label.fit_content = true
 	_players_label.scroll_active = false
-	_players_label.custom_minimum_size = Vector2(460, 0)
+	_players_label.custom_minimum_size = Vector2(600, 0)
 	_players_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_players_label.add_theme_font_size_override("normal_font_size", 13)
-	_players_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_players_label.add_theme_color_override("font_outline_color", Color("120e0c"))
 	_players_label.add_theme_constant_override("outline_size", 4)
 	top.add_child(_players_label)
+	_colonist_bar = ColonistBar.new()
+	_colonist_bar.setup(client)
+	_colonist_bar.picked.connect(func(id: int): view.focus_pawn(id))
+	top.add_child(_colonist_bar)
 	_toast = Label.new()
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.add_theme_color_override("font_color", Color("ff8a80"))
-	_toast.add_theme_color_override("font_outline_color", Color.BLACK)
-	_toast.add_theme_constant_override("outline_size", 4)
+	_toast.theme_type_variation = "HudLabel"
+	_toast.add_theme_font_override("font", UITheme.font_bold)
+	_toast.add_theme_font_size_override("font_size", 16)
 	top.add_child(_toast)
 	_pause_label = Label.new()
-	_pause_label.text = "PAUSA"
+	_pause_label.text = "— PAUSA —"
 	_pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pause_label.add_theme_font_size_override("font_size", 28)
-	_pause_label.add_theme_color_override("font_color", Color("fff59d"))
-	_pause_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_pause_label.theme_type_variation = "HudLabel"
+	_pause_label.add_theme_font_override("font", UITheme.font_bold)
+	_pause_label.add_theme_font_size_override("font_size", 26)
+	_pause_label.add_theme_color_override("font_color", UITheme.TITLE)
 	_pause_label.add_theme_constant_override("outline_size", 6)
 	_pause_label.hide()
 	top.add_child(_pause_label)
@@ -724,17 +971,15 @@ func _build_research(layer: CanvasLayer) -> void:
 	_research_panel = PanelContainer.new()
 	_research_panel.anchor_top = 1.0
 	_research_panel.anchor_bottom = 1.0
-	_research_panel.offset_left = 460
-	_research_panel.offset_top = -330
-	_research_panel.offset_bottom = -52
-	_research_panel.custom_minimum_size = Vector2(440, 0)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.08, 0.09, 0.11, 0.92)
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(10)
-	_research_panel.add_theme_stylebox_override("panel", style)
+	_research_panel.anchor_left = 0.5
+	_research_panel.anchor_right = 0.5
+	_research_panel.offset_left = -230
+	_research_panel.offset_right = 230
+	_research_panel.offset_top = -420
+	_research_panel.offset_bottom = -96
 	layer.add_child(_research_panel)
 	_research_box = VBoxContainer.new()
+	_research_box.add_theme_constant_override("separation", 8)
 	_research_panel.add_child(_research_box)
 	_research_panel.hide()
 
@@ -744,21 +989,28 @@ func _refresh_research() -> void:
 		c.queue_free()
 	var r: Dictionary = client.state.get("research", {"current": "", "progress": {}, "done": []})
 	var title := Label.new()
-	title.text = "Investigación (hace falta una mesa de investigación y alguien con Investigar)"
-	title.add_theme_font_size_override("font_size", 12)
-	title.autowrap_mode = TextServer.AUTOWRAP_WORD
+	title.text = "Investigación"
+	title.theme_type_variation = "TitleLabel"
 	_research_box.add_child(title)
+	var hint := Label.new()
+	hint.text = "Hace falta una mesa de investigación y alguien con el trabajo Investigar."
+	hint.theme_type_variation = "MutedLabel"
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD
+	hint.custom_minimum_size = Vector2(420, 0)
+	_research_box.add_child(hint)
 	var ids: Array = Defs.all("research").keys()
 	ids.sort_custom(func(a, b): return Defs.get_def("research", a)["cost"] < Defs.get_def("research", b)["cost"])
 	for id in ids:
 		var d: Dictionary = Defs.get_def("research", id)
 		var row := VBoxContainer.new()
+		row.add_theme_constant_override("separation", 2)
 		var head := HBoxContainer.new()
 		var name := Label.new()
 		var done: bool = id in r.get("done", [])
 		var current: bool = r.get("current", "") == id
-		name.text = "%s%s" % [d["name"], "  ✓" if done else ("  (en curso)" if current else "")]
-		name.add_theme_color_override("font_color", Color("a5d6a7") if done else (Color("ffd54f") if current else Color.WHITE))
+		name.text = "%s%s" % [d["name"], "  ✓" if done else ("  · en curso" if current else "")]
+		name.add_theme_font_override("font", UITheme.font_bold)
+		name.add_theme_color_override("font_color", UITheme.GOOD if done else (UITheme.TITLE if current else UITheme.TEXT))
 		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		head.add_child(name)
 		if not done:
@@ -766,29 +1018,24 @@ func _refresh_research() -> void:
 			b.text = "Pausar" if current else "Investigar"
 			b.focus_mode = Control.FOCUS_NONE
 			var target: String = "" if current else id
-			b.pressed.connect(func(): Net.send_command(SimCommands.set_research(target)))
+			b.pressed.connect(func():
+				Sfx.ui_click()
+				Net.send_command(SimCommands.set_research(target)))
 			head.add_child(b)
 		row.add_child(head)
 		var desc := Label.new()
 		desc.text = d.get("desc", "")
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD
 		desc.custom_minimum_size = Vector2(420, 0)
-		desc.add_theme_font_size_override("font_size", 11)
-		desc.add_theme_color_override("font_color", Color("b0bec5"))
+		desc.theme_type_variation = "MutedLabel"
 		row.add_child(desc)
 		var bar := ProgressBar.new()
 		bar.max_value = float(d["cost"])
 		bar.value = float(d["cost"]) if done else float(r.get("progress", {}).get(id, 0.0))
-		bar.custom_minimum_size = Vector2(420, 8)
+		bar.custom_minimum_size = Vector2(420, 10)
 		bar.show_percentage = false
-		var bg := StyleBoxFlat.new()
-		bg.bg_color = Color(1, 1, 1, 0.1)
-		bg.set_corner_radius_all(3)
-		var fill := StyleBoxFlat.new()
-		fill.bg_color = Color("81c784") if done else Color("ffd54f")
-		fill.set_corner_radius_all(3)
-		bar.add_theme_stylebox_override("background", bg)
-		bar.add_theme_stylebox_override("fill", fill)
+		if done:
+			bar.self_modulate = Color(0.75, 1.0, 0.7)
 		row.add_child(bar)
 		_research_box.add_child(row)
 
@@ -816,15 +1063,17 @@ func _refresh_goals() -> void:
 		["Sobrevivir 7 días", client.tick >= 7 * 1440],
 	]
 	var done := goals.filter(func(g): return g[1]).size()
-	var lines := ["[b]Objetivos (%d/%d)[/b]" % [done, goals.size()]]
+	var lines := ["[color=#f0c05a][b]OBJETIVOS[/b][/color]  [color=#a39a8e]%d de %d[/color]" % [done, goals.size()]]
 	var shown := 0
 	for g in goals:
 		if g[1]:
-			lines.append("[color=#81c784]✓ %s[/color]" % g[0])
+			lines.append("[color=#9cc05a]✓ %s[/color]" % g[0])
 		elif shown < 2:
-			lines.append("○ %s" % g[0])
+			lines.append("[color=#efe3c8]○ %s[/color]" % g[0])
 			shown += 1
-	_goals_label.text = "\n".join(lines)
+	var text := "\n".join(lines)
+	if text != _goals_label.text:
+		_goals_label.text = text
 
 
 func _toggle_possess() -> void:
@@ -836,13 +1085,18 @@ func _toggle_possess() -> void:
 		_show_toast("Elegí un colono con clic izquierdo para encarnarlo")
 
 
-func _show_toast(text: String, color := Color("ff8a80")) -> void:
+func _show_toast(text: String, color := Color("ff8a6a")) -> void:
 	if _toast == null:
 		return
 	_toast.add_theme_color_override("font_color", color)
 	_toast.text = text
+	_toast.modulate.a = 1.0
+	_toast.scale = Vector2.ONE
 	var shown := text
-	get_tree().create_timer(3.0).timeout.connect(func():
+	var tw := _toast.create_tween()
+	tw.tween_interval(2.5)
+	tw.tween_property(_toast, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(func():
 		if _toast.text == shown:
 			_toast.text = "")
 
@@ -862,8 +1116,10 @@ func _refresh_players() -> void:
 		var info: Dictionary = players[peer]
 		var id := client.pawn_of(int(peer))
 		var who := " (%s)" % client.pawns[id]["name"] if id != -1 else " (supervisa)"
-		parts.append("[color=#%s]%s[/color]%s" % [info["color"], info["name"], who])
-	_players_label.text = "[center]%s[/center]" % " · ".join(parts)
+		parts.append("[color=#%s]%s[/color][color=#a39a8e]%s[/color]" % [info["color"], info["name"], who])
+	var text := "[center]%s[/center]" % " · ".join(parts)
+	if text != _players_label.text:
+		_players_label.text = text
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -882,66 +1138,113 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			Net.send_command(SimCommands.set_speed((event as InputEventKey).keycode - KEY_0))
 
 
+var _alert_keys := ""
+
+
 func _refresh_alerts() -> void:
-	if _alerts_label == null:
+	if _alert_box == null:
 		return
-	var recent: Array = client.layers.events.slice(maxi(0, client.layers.events.size() - 4))
-	_events_label.text = "\n".join(recent)
-	var lines := []
+	var items := []
 	for p: Dictionary in client.pawns.values():
 		if p.get("dead", false):
-			lines.append("[color=#9a9a9a]✝ %s murió[/color]" % p["name"])
+			items.append(["skull", "%s murió" % p["name"], UITheme.TEXT_MUTED])
 		elif p.get("downed", false):
-			lines.append("[color=#ff9040]▼ %s está caído y necesita ayuda[/color]" % p["name"])
+			items.append(["downed", "%s está caído y necesita ayuda" % p["name"], UITheme.WARN])
 		elif p.get("bleeding", false):
-			lines.append("[color=#ff4a4a]● %s se está desangrando[/color]" % p["name"])
-	_alerts_label.text = "\n".join(lines)
+			items.append(["blood", "%s se está desangrando" % p["name"], UITheme.BAD])
+	var keys := str(items)
+	if keys == _alert_keys:
+		return
+	_alert_keys = keys
+	for c in _alert_box.get_children():
+		c.queue_free()
+	for it in items:
+		_alert_box.add_child(_card(it[0], it[1], it[2]))
 
 
-## Menú principal: nombre, partida nueva, cargar una guardada, unirse a otra, salir.
+## Menú principal: arte de fondo, nombre, partida nueva, cargar, unirse y salir.
 func _build_menu() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 10
 	add_child(layer)
-	var dim := ColorRect.new()
-	dim.color = Color(0.05, 0.07, 0.09, 1.0)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(dim)
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(center)
-	var panel := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.11, 0.13, 0.16)
-	style.set_corner_radius_all(10)
-	style.set_content_margin_all(24)
-	panel.add_theme_stylebox_override("panel", style)
-	center.add_child(panel)
-	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(380, 0)
-	box.add_theme_constant_override("separation", 8)
-	panel.add_child(box)
+	var bg := ColorRect.new()
+	bg.color = Color("120e0c")
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(bg)
+	if ResourceLoader.exists("res://assets/art/menu_bg.png"):
+		var art := TextureRect.new()
+		art.texture = load("res://assets/art/menu_bg.png")
+		art.set_anchors_preset(Control.PRESET_FULL_RECT)
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		layer.add_child(art)
+		var tw := art.create_tween().set_loops()
+		art.pivot_offset = Vector2(640, 360)
+		tw.tween_property(art, "scale", Vector2(1.06, 1.06), 18.0).set_trans(Tween.TRANS_SINE)
+		tw.tween_property(art, "scale", Vector2.ONE, 18.0).set_trans(Tween.TRANS_SINE)
+	var shade := TextureRect.new()
+	var grad := GradientTexture2D.new()
+	var g := Gradient.new()
+	g.set_color(0, Color(0.07, 0.05, 0.04, 0.92))
+	g.set_color(1, Color(0.07, 0.05, 0.04, 0.0))
+	grad.gradient = g
+	grad.fill_from = Vector2(0, 0)
+	grad.fill_to = Vector2(0.75, 0)
+	shade.texture = grad
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	layer.add_child(shade)
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	margin.add_theme_constant_override("margin_left", 70)
+	margin.add_theme_constant_override("margin_top", 60)
+	layer.add_child(margin)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 14)
+	margin.add_child(col)
 	var title := Label.new()
-	title.text = "Simworld"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 40)
-	box.add_child(title)
+	title.text = "SIMWORLD"
+	title.add_theme_font_override("font", UITheme.make_font(800, 100))
+	title.add_theme_font_size_override("font_size", 64)
+	title.add_theme_color_override("font_color", UITheme.TITLE)
+	title.add_theme_color_override("font_outline_color", Color("241c1c"))
+	title.add_theme_constant_override("outline_size", 10)
+	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+	title.add_theme_constant_override("shadow_offset_y", 5)
+	col.add_child(title)
 	var sub := Label.new()
 	sub.text = "Una colonia, un planeta que no perdona"
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_color_override("font_color", Color("90a4ae"))
-	box.add_child(sub)
-	box.add_child(HSeparator.new())
+	sub.add_theme_font_size_override("font_size", 17)
+	sub.add_theme_color_override("font_color", UITheme.TEXT)
+	sub.add_theme_color_override("font_outline_color", Color("120e0c"))
+	sub.add_theme_constant_override("outline_size", 5)
+	col.add_child(sub)
+	var panel := PanelContainer.new()
+	col.add_child(panel)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(360, 0)
+	box.add_theme_constant_override("separation", 8)
+	panel.add_child(box)
 	var name_edit := LineEdit.new()
 	name_edit.placeholder_text = "Tu nombre"
 	name_edit.text = Net.local_name if Net.local_name != "Jugador" else ""
 	box.add_child(name_edit)
 	var close_menu := func():
+		Sfx.ui_click()
 		Net.local_name = name_edit.text.strip_edges() if name_edit.text.strip_edges() != "" else "Jugador"
-		layer.queue_free()
+		var tw := layer.create_tween()
+		for c in layer.get_children():
+			if c is CanvasItem:
+				tw.parallel().tween_property(c, "modulate:a", 0.0, 0.5)
+		tw.tween_callback(layer.queue_free)
 		_menu.hide()
 	var new_btn := Button.new()
 	new_btn.text = "Partida nueva"
+	new_btn.icon = Art.ui_icon("fogata")
+	new_btn.custom_minimum_size = Vector2(0, 40)
+	new_btn.add_theme_font_override("font", UITheme.font_bold)
+	new_btn.add_theme_font_size_override("font_size", 17)
 	new_btn.pressed.connect(func():
 		args["kit"] = true
 		close_menu.call()
@@ -949,19 +1252,18 @@ func _build_menu() -> void:
 	box.add_child(new_btn)
 	var saves := _list_saves()
 	if not saves.is_empty():
-		var lbl := Label.new()
-		lbl.text = "Cargar partida"
-		lbl.add_theme_color_override("font_color", Color("90a4ae"))
-		box.add_child(lbl)
+		box.add_child(UITheme.section("Cargar partida"))
 		for path in saves.slice(0, 5):
 			var b := Button.new()
 			b.text = String(path).get_file().get_basename().replace("_", " ")
+			b.icon = Art.ui_icon("save")
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			b.pressed.connect(func():
 				args["load"] = path
 				close_menu.call()
 				_start_server())
 			box.add_child(b)
-	box.add_child(HSeparator.new())
+	box.add_child(UITheme.section("Jugar con amigos"))
 	var join_row := HBoxContainer.new()
 	var addr := LineEdit.new()
 	addr.text = "127.0.0.1"
@@ -976,16 +1278,23 @@ func _build_menu() -> void:
 	join_row.add_child(join_btn)
 	box.add_child(join_row)
 	var hint := Label.new()
-	hint.text = "Para jugar con amigos: uno crea la partida y los demás se unen con su IP (puerto %d)." % Net.DEFAULT_PORT
+	hint.text = "Uno crea la partida y los demás se unen con su IP (puerto %d)." % Net.DEFAULT_PORT
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD
-	hint.custom_minimum_size = Vector2(380, 0)
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color("78909c"))
+	hint.custom_minimum_size = Vector2(360, 0)
+	hint.theme_type_variation = "MutedLabel"
 	box.add_child(hint)
+	box.add_child(HSeparator.new())
 	var quit_btn := Button.new()
 	quit_btn.text = "Salir"
 	quit_btn.pressed.connect(func(): get_tree().quit(0))
 	box.add_child(quit_btn)
+	Sfx.set_music("day")
+	# Entrada suave.
+	col.modulate.a = 0.0
+	col.position.x -= 30
+	var tw2 := col.create_tween().set_parallel(true)
+	tw2.tween_property(col, "modulate:a", 1.0, 0.8)
+	tw2.tween_property(col, "position:x", col.position.x + 30, 0.8).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
 ## Partidas guardadas, la más nueva primero.
@@ -1008,4 +1317,6 @@ func _on_status_changed(text: String) -> void:
 
 func _show_time(state: Dictionary) -> void:
 	if _time_label:
-		_time_label.text = "%s · Afuera %.0f °C" % [TimeOfDaySystem.format_time(state), state.get("temp_outdoor", 0.0)]
+		_time_label.text = "%s   ·   %.0f °C" % [TimeOfDaySystem.format_time(state), state.get("temp_outdoor", 0.0)]
+		var h := int(state.get("minute_of_day", 720)) / 60
+		_day_icon.texture = Art.ui_icon("sun" if h >= 6 and h < 19 else "moon")

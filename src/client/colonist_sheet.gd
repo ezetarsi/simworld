@@ -11,14 +11,9 @@ var _box: VBoxContainer
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(WIDTH, 0)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.08, 0.09, 0.11, 0.92)
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(14)
-	add_theme_stylebox_override("panel", style)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(WIDTH - 28, 610)
+	scroll.custom_minimum_size = Vector2(WIDTH - 28, 520)
 	add_child(scroll)
 	_box = VBoxContainer.new()
 	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -34,8 +29,31 @@ func show_colonist(pawn: Dictionary) -> void:
 	if bio.is_empty():
 		hide()
 		return
-	_title(ColonistGen.full_name(bio), 20)
-	_text("%d años · %s · %.0f °C" % [bio["age"], pawn.get("job", ""), pawn.get("temp", 0.0)], true)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	var portrait := Portrait.new()
+	portrait.look = PawnLook.make(pawn.get("name", ""), int(bio["age"]))
+	portrait.dead = pawn.get("dead", false)
+	portrait.custom_minimum_size = Vector2(88, 88)
+	portrait.clip_contents = true
+	head.add_child(portrait)
+	var hv := VBoxContainer.new()
+	hv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(hv)
+	_box.add_child(head)
+	var tl := Label.new()
+	tl.text = ColonistGen.full_name(bio)
+	tl.theme_type_variation = "TitleLabel"
+	tl.add_theme_font_size_override("font_size", 20)
+	hv.add_child(tl)
+	var sub := Label.new()
+	sub.text = "%d años · %.0f °C" % [bio["age"], pawn.get("temp", 0.0)]
+	sub.theme_type_variation = "MutedLabel"
+	hv.add_child(sub)
+	var job := Label.new()
+	job.text = pawn.get("job", "")
+	job.add_theme_color_override("font_color", UITheme.TITLE)
+	hv.add_child(job)
 
 	_section("Estado")
 	var needs: Dictionary = pawn.get("needs", {})
@@ -142,12 +160,7 @@ func _bar_row(label: String, value: float, color: Color) -> void:
 	bar.show_percentage = false
 	bar.custom_minimum_size = Vector2(160, 12)
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = color
-	bar.add_theme_stylebox_override("fill", fill)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(1, 1, 1, 0.08)
-	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", _fill(color))
 	row.add_child(bar)
 	var v := Label.new()
 	v.text = "  %d%%" % roundi(value * 100)
@@ -159,18 +172,34 @@ func _bar_row(label: String, value: float, color: Color) -> void:
 func _title(text: String, size: int) -> void:
 	var l := Label.new()
 	l.text = text
+	l.theme_type_variation = "TitleLabel"
 	l.add_theme_font_size_override("font_size", size)
 	_box.add_child(l)
 
 
 func _section(text: String) -> void:
-	var sep := HSeparator.new()
-	_box.add_child(sep)
-	var l := Label.new()
-	l.text = text.to_upper()
-	l.add_theme_font_size_override("font_size", 12)
-	l.add_theme_color_override("font_color", Color("9aa5b1"))
-	_box.add_child(l)
+	_box.add_child(UITheme.section(text))
+
+
+func _fill(color: Color) -> StyleBoxTexture:
+	var s := StyleBoxTexture.new()
+	s.texture = load("res://assets/art/ui/bar_fill.png")
+	s.set_texture_margin_all(2)
+	s.modulate_color = color
+	return s
+
+
+## Retrato grande del colono (de frente) arriba de la ficha.
+class Portrait extends Control:
+	var look: Dictionary
+	var dead := false
+
+	func _draw() -> void:
+		draw_texture_rect(load("res://assets/art/ui/slot.png"), Rect2(Vector2.ZERO, size), false)
+		var col := Color(0.55, 0.52, 0.5) if dead else Color.WHITE
+		for l in PawnLook.layers(look, 0):
+			var tint: Color = l[1] if l[1] != null else Color.WHITE
+			draw_texture_rect_region(Art.char_layer(l[0]), Rect2(Vector2(-4, -6), Vector2(96, 96)), Rect2(0, 0, 32, 32), tint * col)
 
 
 func _text(text: String, quiet: bool = false, color: Color = Color.WHITE) -> Label:
@@ -180,7 +209,7 @@ func _text(text: String, quiet: bool = false, color: Color = Color.WHITE) -> Lab
 	l.custom_minimum_size = Vector2(WIDTH - 40, 0)
 	l.add_theme_font_size_override("font_size", 13)
 	if quiet:
-		l.add_theme_color_override("font_color", Color("b8c0c8"))
+		l.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 	elif color != Color.WHITE:
 		l.add_theme_color_override("font_color", color)
 	_box.add_child(l)
@@ -200,12 +229,7 @@ func _skill_row(skill_id: String, info: Dictionary, disabled: bool) -> void:
 	bar.show_percentage = false
 	bar.custom_minimum_size = Vector2(120, 14)
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color("5b8def") if not disabled else Color("555555")
-	bar.add_theme_stylebox_override("fill", fill)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(1, 1, 1, 0.08)
-	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", _fill(Color("5b8fb0") if not disabled else Color("555050")))
 	row.add_child(bar)
 	var val := Label.new()
 	val.text = "  —" if disabled else "  %d" % info["level"]

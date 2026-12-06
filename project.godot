@@ -13,6 +13,7 @@ config/features=PackedStringArray("4.7")
 Log="*res://src/core/log.gd"
 Defs="*res://src/data/defs_db.gd"
 Net="*res://src/net/net.gd"
+Sfx="*res://src/core/sfx.gd"
 
 [display]
 
@@ -22,3 +23,4 @@ window/size/viewport_height=720
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0
+2d/snap/snap_2d_transforms_to_pixel=true

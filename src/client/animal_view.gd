@@ -1,6 +1,6 @@
 class_name AnimalView
 extends Node2D
-## Dibujo provisional de un animal, con barra de vida.
+## Un animal en pantalla: sprite animado de costado, barra de vida y destello al recibir daño.
 
 const SMOOTHING := 14.0
 
@@ -8,38 +8,56 @@ var animal_id: int
 var target: Vector2
 var hp: float = 1.0
 var fleeing := false
-var color := Color("5b4636")
-var _facing := 1.0
+var fx_parent: Node
+var _sprite: Sprite2D
+var _walk_t := 0.0
+var _flash := 0.0
 
 
 func setup(id: int, def_id: String, world_pos: Vector2) -> void:
 	animal_id = id
 	position = world_pos
 	target = world_pos
-	color = Color(String(Defs.get_def("animals", def_id).get("color", "5b4636")))
+	_sprite = Sprite2D.new()
+	_sprite.texture = Art.RASTRERO
+	_sprite.region_enabled = true
+	_sprite.region_rect = Rect2(0, 0, 40, 32)
+	_sprite.position = Vector2(0, -2)
+	add_child(_sprite)
 	var l := Label.new()
 	l.text = Defs.get_def("animals", def_id).get("name", def_id)
-	l.position = Vector2(-40, -32)
+	l.position = Vector2(-40, -34)
 	l.size = Vector2(80, 14)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.add_theme_font_size_override("font_size", 10)
 	l.add_theme_color_override("font_color", Color("ff9a8a"))
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 3)
+	l.add_theme_color_override("font_outline_color", Art.INK)
+	l.add_theme_constant_override("outline_size", 4)
 	add_child(l)
 
 
 func _process(delta: float) -> void:
 	var before := position
 	position = position.lerp(target, 1.0 - exp(-SMOOTHING * delta))
-	if absf(position.x - before.x) > 0.05:
-		var f := signf(position.x - before.x)
-		if f != _facing:
-			_facing = f
-			queue_redraw()
+	var vel := (position - before) / maxf(delta, 0.0001)
+	if absf(vel.x) > 2.0:
+		_sprite.flip_h = vel.x < 0
+	if vel.length() > 8.0:
+		_walk_t += delta * 10.0
+	_sprite.region_rect = Rect2((int(_walk_t) % 4) * 40, 0, 40, 32)
+	if _flash > 0:
+		_flash -= delta
+		_sprite.modulate = Color(3, 2, 2) if fmod(_flash, 0.1) > 0.05 else Color.WHITE
+	elif _sprite.modulate != Color.WHITE:
+		_sprite.modulate = Color.WHITE
 
 
 func set_state(p_hp: float, p_fleeing: bool) -> void:
+	if p_hp < hp - 0.001:
+		_flash = 0.35
+		if fx_parent:
+			Fx.burst(fx_parent, "blood", position, Vector2.UP)
+			Sfx.play("hit", position, 0.6, 0.15, fx_parent)
 	if p_hp != hp or p_fleeing != fleeing:
 		hp = p_hp
 		fleeing = p_fleeing
@@ -47,16 +65,11 @@ func set_state(p_hp: float, p_fleeing: bool) -> void:
 
 
 func _draw() -> void:
-	draw_set_transform(Vector2.ZERO, 0, Vector2(_facing, 1))
-	draw_circle(Vector2(0, 6), 11, Color(0, 0, 0, 0.3))
-	# Cuerpo, cabeza, orejas, patas y cola.
-	draw_rect(Rect2(Vector2(-11, -5), Vector2(20, 10)), color)
-	draw_circle(Vector2(11, -6), 6, color.lightened(0.1))
-	draw_colored_polygon(PackedVector2Array([Vector2(9, -11), Vector2(12, -17), Vector2(14, -10)]), color.darkened(0.2))
-	draw_circle(Vector2(14, -7), 1.5, Color("ffcc33"))
-	for x in [-9, -4, 3, 7]:
-		draw_line(Vector2(x, 5), Vector2(x, 11), color.darkened(0.35), 2.5)
-	draw_line(Vector2(-11, -3), Vector2(-18, -9), color.darkened(0.2), 3)
-	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
-	draw_rect(Rect2(Vector2(-12, -22), Vector2(24, 3)), Color(0, 0, 0, 0.6))
-	draw_rect(Rect2(Vector2(-12, -22), Vector2(24 * hp, 3)), Color("e05a4f") if not fleeing else Color("e8c25a"))
+	var pts := PackedVector2Array()
+	for i in 16:
+		var a := TAU * i / 16.0
+		pts.append(Vector2(cos(a) * 14, 12 + sin(a) * 3.5))
+	draw_colored_polygon(pts, Color(0.08, 0.05, 0.06, 0.35))
+	var r := Rect2(Vector2(-13, -24), Vector2(26, 4))
+	draw_rect(r, Art.INK)
+	draw_rect(Rect2(r.position + Vector2.ONE, Vector2((r.size.x - 2) * hp, 2)), Art.BLOOD if not fleeing else Art.GOLD)
