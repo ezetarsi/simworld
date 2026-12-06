@@ -19,6 +19,8 @@ var pawns: Dictionary = {}  # id -> Pawn, en orden de creación
 var movement := MovementSystem.new()
 var jobs := JobSystem.new()
 var needs := NeedsSystem.new()
+var health := HealthSystem.new()
+var animals := AnimalSystem.new()
 var layers: WorldLayers
 var defs  # base de definiciones (Defs en el juego)
 
@@ -30,8 +32,10 @@ var _pending_commands: Array[Dictionary] = []
 func _init(p_seed: int) -> void:
 	world_seed = p_seed
 	add_system(TimeOfDaySystem.new())
+	add_system(health)
 	add_system(needs)
 	add_system(jobs)
+	add_system(animals)
 	add_system(movement)
 
 
@@ -48,12 +52,23 @@ func rng(stream_name: String) -> RandomNumberGenerator:
 
 ## Arma el mundo y los colonos iniciales. `defs` es la base de definiciones
 ## (el autoload Defs en el juego, una instancia propia en las pruebas).
+const DOWNED_NOTICE_GAP := 360
+var _downed_logged: Dictionary = {}
+
+
 func new_game(p_defs, size: Vector2i = DEFAULT_MAP_SIZE) -> void:
 	defs = p_defs
 	map = WorldGen.generate(world_seed, size.x, size.y)
 	pathfinder.build(map)
 	layers = WorldLayers.new(map)
 	layers.record = true
+	animals.animal_event.connect(layers.log_event)
+	health.pawn_died.connect(func(p: Pawn, cause: String): layers.log_event("Murió %s: %s" % [p.name, cause]))
+	health.pawn_downed.connect(func(p: Pawn):
+		# Avisamos una vez por episodio: si se levanta y vuelve a caer enseguida no repetimos.
+		if tick_count - int(_downed_logged.get(p.id, -100000)) > DOWNED_NOTICE_GAP:
+			layers.log_event("%s cayó y no puede levantarse" % p.name)
+		_downed_logged[p.id] = tick_count)
 	var gen := ColonistGen.new(defs, rng("colonists"))
 	for cell in find_spawn_cells(STARTING_PAWNS):
 		spawn_pawn(gen.generate(), cell)
@@ -138,7 +153,7 @@ func snapshot() -> Dictionary:
 	for pawn: Pawn in pawns.values():
 		pawn_list.append(pawn.to_dict())
 	return {
-		"version": 5,
+		"version": 6,
 		"seed": world_seed,
 		"tick": tick_count,
 		"start_minute": start_minute,
@@ -146,4 +161,5 @@ func snapshot() -> Dictionary:
 		"map": map.serialize() if map else {},
 		"layers": layers.serialize() if layers else {},
 		"pawns": pawn_list,
+		"animals": animals.animals.values().map(func(a): return a.to_dict()),
 	}

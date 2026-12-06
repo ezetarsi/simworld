@@ -35,6 +35,7 @@ var _ground: TileMapLayer
 var _objects: TileMapLayer
 var _pawn_layer: Node2D
 var _pawn_views: Dictionary = {}  # id -> PawnView
+var _animal_views: Dictionary = {}  # id -> AnimalView
 var _hover := Vector2i(-1, -1)
 var _drag_start := Vector2i(-1, -1)
 var _night: CanvasModulate
@@ -74,6 +75,7 @@ func setup(p_client: ClientState) -> void:
 	camera.make_current()
 	client.map_loaded.connect(_on_map_loaded)
 	client.pawns_changed.connect(_on_pawns_changed)
+	client.animals_changed.connect(_on_animals_changed)
 	client.layers.feature_changed.connect(_on_feature_changed)
 	if client.map:
 		_on_map_loaded()
@@ -175,6 +177,26 @@ func _on_pawns_changed() -> void:
 		view.target = pos
 		view.set_status(client.pawns[id].get("job", ""), client.pawns[id].get("carry", {}))
 		view.set_sleeping(client.pawns[id].get("sleeping", false))
+		var pd: Dictionary = client.pawns[id]
+		view.set_health(pd.get("downed", false), pd.get("dead", false), pd.get("bleeding", false))
+
+
+func _on_animals_changed() -> void:
+	for id in _animal_views.keys():
+		if not client.animals.has(id):
+			_animal_views[id].queue_free()
+			_animal_views.erase(id)
+	for id in client.animals:
+		var a: Dictionary = client.animals[id]
+		var pos := cell_to_world(client.animal_position(id))
+		var v: AnimalView = _animal_views.get(id)
+		if v == null:
+			v = AnimalView.new()
+			v.setup(id, a["def"], pos)
+			_pawn_layer.add_child(v)
+			_animal_views[id] = v
+		v.target = pos
+		v.set_state(a["hp"], a["state"] == "flee")
 
 
 func _select(id: int) -> void:

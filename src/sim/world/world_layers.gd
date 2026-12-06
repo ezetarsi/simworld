@@ -7,6 +7,7 @@ extends RefCounted
 
 signal changed
 signal feature_changed(cell: Vector2i, feature: int)
+signal event_logged(text: String)
 
 const DESIGNATION_CUT := "cut"
 const DESIGNATION_MINE := "mine"
@@ -17,6 +18,7 @@ var items: Dictionary = {}         # Vector2i -> {"def": String, "count": int}
 var designations: Dictionary = {}  # Vector2i -> String
 var buildings: Dictionary = {}     # Vector2i -> {"def", "built", "progress", "delivered": {def: n}}
 var stockpile: Dictionary = {}     # Vector2i -> true
+var events: Array = []  # últimos sucesos para mostrar ("Murió Mara: se desangró")
 var record: bool = false
 var _changes: Array = []
 
@@ -74,6 +76,14 @@ func set_blocked(c: Vector2i, on: bool) -> void:
 	_log("blocked", c, on)
 
 
+func log_event(text: String) -> void:
+	events.append(text)
+	if events.size() > 30:
+		events.pop_front()
+	_log("event", Vector2i.ZERO, text)
+	event_logged.emit(text)
+
+
 func _log(layer: String, c: Vector2i, value) -> void:
 	if record:
 		_changes.append([layer, c, value])
@@ -98,6 +108,7 @@ func apply_changes(list: Array) -> void:
 			"stockpile": set_stockpile(c, ch[2])
 			"feature": set_feature(c, ch[2])
 			"blocked": set_blocked(c, ch[2])
+			"event": log_event(ch[2])
 	record = was
 	if not list.is_empty():
 		changed.emit()
@@ -140,6 +151,7 @@ func serialize() -> Dictionary:
 		"designations": _pairs(designations),
 		"buildings": _pairs(buildings),
 		"stockpile": stockpile.keys(),
+		"events": events.duplicate(),
 	}
 
 
@@ -156,6 +168,7 @@ func load_from(d: Dictionary) -> void:
 		buildings[p[0]] = p[1]
 	for c in d.get("stockpile", []):
 		stockpile[c] = true
+	events = d.get("events", []).duplicate()
 	changed.emit()
 
 

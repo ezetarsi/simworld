@@ -19,6 +19,9 @@ var _label: Label
 var _status: Label
 var _carry_color := Color(0, 0, 0, 0)
 var _sleeping := false
+var _downed := false
+var _dead := false
+var _bleeding := false
 
 
 func setup(id: int, pawn_name: String, world_pos: Vector2) -> void:
@@ -47,6 +50,15 @@ func setup(id: int, pawn_name: String, world_pos: Vector2) -> void:
 	queue_redraw()
 
 
+func set_health(downed: bool, dead: bool, bleeding: bool) -> void:
+	if downed != _downed or dead != _dead or bleeding != _bleeding:
+		_downed = downed
+		_dead = dead
+		_bleeding = bleeding
+		_label.modulate = Color(0.6, 0.6, 0.6) if dead else Color.WHITE
+		queue_redraw()
+
+
 func set_sleeping(v: bool) -> void:
 	if v != _sleeping:
 		_sleeping = v
@@ -71,9 +83,25 @@ func _draw() -> void:
 	var color: Color = COLORS[pawn_id % COLORS.size()]
 	if selected:
 		draw_arc(Vector2.ZERO, 14, 0, TAU, 32, Color.WHITE, 2.0)
+	if _dead or _downed:
+		# Tirado en el piso: cuerpo acostado; si murió, gris y con una cruz.
+		var c := Color(0.45, 0.45, 0.45) if _dead else color
+		draw_set_transform(Vector2(0, 4), PI / 2, Vector2(0.6, 1.2))
+		draw_circle(Vector2.ZERO, 10, c)
+		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+		draw_circle(Vector2(-10, 4), 5, c.lightened(0.3))
+		if _dead:
+			draw_line(Vector2(-6, -4), Vector2(6, 8), Color("2b2b2b"), 2.0)
+			draw_line(Vector2(6, -4), Vector2(-6, 8), Color("2b2b2b"), 2.0)
+		if _bleeding:
+			draw_circle(Vector2(8, 10), 4, Color(0.6, 0.05, 0.05, 0.7))
+		return
 	draw_circle(Vector2(0, 3), 10, Color(0, 0, 0, 0.3))
 	draw_circle(Vector2.ZERO, 10, color)
 	draw_circle(Vector2(0, -4), 5, color.lightened(0.35))
+	if _bleeding:
+		draw_circle(Vector2(-11, 8), 3, Color("c0202a"))
+		draw_colored_polygon(PackedVector2Array([Vector2(-13.5, 7), Vector2(-11, 2), Vector2(-8.5, 7)]), Color("c0202a"))
 	if _sleeping:
 		draw_circle(Vector2.ZERO, 10, Color(0, 0, 0.1, 0.45))
 		var font := ThemeDB.fallback_font

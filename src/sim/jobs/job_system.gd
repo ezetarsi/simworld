@@ -18,7 +18,9 @@ const PROGRESS_SYNC_EVERY := 20
 const KIND_BY_WORK := {"talar": "cut", "minar": "mine", "recolectar": "harvest"}
 const WORK_TICKS := {"cut": 120, "mine": 200, "harvest": 60}
 const YIELDS := {"cut": ["madera", 25], "mine": ["piedra", 12], "harvest": ["bayas", 10]}
-const SKILL_BY_KIND := {"cut": "cultivo", "mine": "mineria", "harvest": "cultivo", "build": "construccion", "cook": "cocina"}
+const SKILL_BY_KIND := {"cut": "cultivo", "mine": "mineria", "harvest": "cultivo", "build": "construccion", "cook": "cocina", "tend": "medicina"}
+const TEND_TICKS := 30
+const WAIT_TEND_MAX := 600
 const MEAL_TARGET := 6      # comidas que la colonia trata de tener listas
 const MEAL_INGREDIENTS := 10  # bayas por comida
 const COOK_TICKS := 80
@@ -27,12 +29,16 @@ const HUNGRY := 0.3
 const TIRED := 0.25
 const EMERGENCY_FOOD := 0.12
 const EMERGENCY_REST := 0.05
+const DEFEND_RADIUS := 14   # colonos que ven a un depredador cazando a esta distancia salen a defender
+const WAKE_RADIUS := 4      # un depredador así de cerca despierta a quien duerme
+const DEFEND_REPATH := 10
 const LABELS := {"cut": "Talando", "mine": "Minando", "harvest": "Recolectando", "build": "Construyendo"}
 const NEIGHBORS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 	Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]
 
 var reserved_targets: Dictionary = {}  # celda -> id de colono (designaciones, planos, destinos)
 var reserved_items: Dictionary = {}    # celda -> id de colono
+var reserved_patients: Dictionary = {} # id de paciente -> id de médico
 
 
 func _init() -> void:
@@ -48,6 +54,9 @@ static func label(job: Dictionary, forced: bool = false) -> String:
 		"eat": return "Comiendo" if job["stage"] == "eat" else "Yendo a comer"
 		"sleep": return "Durmiendo" if job["stage"] == "sleep" else "Yendo a dormir"
 		"cook": return "Cocinando" if job["stage"] == "cook" else "Juntando para cocinar"
+		"tend": return "Curando" if job["stage"] == "tend" else "Yendo a curar"
+		"wait_tend": return "Esperando atención"
+		"defend": return "Defendiendo"
 	if job["type"] == "haul":
 		return "Llevando materiales" if job["dest_kind"] == "blueprint" else "Acarreando"
 	return LABELS.get(job["kind"], "Trabajando")
@@ -63,16 +72,24 @@ static func default_priorities(defs, bio: Dictionary) -> Dictionary:
 
 func tick(sim: Simulation) -> void:
 	for pawn: Pawn in sim.pawns.values():
+		if not HealthSystem.can_act(pawn):
+			if not pawn.job.is_empty() or not pawn.carry.is_empty():
+				_abort(sim, pawn)
+			pawn.forced = false
+			continue
 		if pawn.forced:
 			if not pawn.is_moving():
 				pawn.forced = false
 				pawn.dirty = true
 			continue
+		if (sim.tick_count + pawn.id) % THINK_EVERY == 0 and pawn.job.get("type", "") != "defend" \
+				and (_maybe_defend(sim, pawn) or _maybe_rescue(sim, pawn)):
+			continue
 		if pawn.job.is_empty():
 			if (sim.tick_count + pawn.id) % THINK_EVERY == 0:
 				_find_job(sim, pawn)
 			continue
-		if sim.needs.enabled and not pawn.job["type"] in ["eat", "sleep"] \
+		if sim.needs.enabled and not pawn.job["type"] in ["eat", "sleep", "defend"] \
 				and (sim.tick_count + pawn.id) % THINK_EVERY == 0 and _emergency(sim, pawn):
 			continue
 		_run_job(sim, pawn)
@@ -105,12 +122,110 @@ func _emergency(sim: Simulation, pawn: Pawn) -> bool:
 	return true
 
 
+## Colonos que pueden pelear salen a enfrentar a un depredador que caza cerca.
+## Quien duerme sólo se despierta si lo tiene encima.
+static func can_fight(pawn: Pawn) -> bool:
+	return not "combate" in pawn.bio.get("disabled", []) and not "cobarde" in pawn.bio.get("traits", [])
+
+
+## Muy lastimado (cojea o el dolor no lo deja) ya no sale a pelear.
+static func too_hurt_to_fight(pawn: Pawn) -> bool:
+	return float(pawn.health.get("move", 1.0)) < 0.4 or float(pawn.health.get("pain", 0.0)) > 0.6
+
+
+func _maybe_defend(sim: Simulation, pawn: Pawn) -> bool:
+	if sim.animals == null or sim.animals.animals.is_empty() or not can_fight(pawn) \
+			or too_hurt_to_fight(pawn) or pawn.job.get("type", "") == "wait_tend":
+		return false
+	var a := _nearest_hunter(sim, pawn, WAKE_RADIUS if pawn.sleeping else DEFEND_RADIUS)
+	if a == null:
+		return false
+	_abort(sim, pawn)
+	pawn.job = {"type": "defend", "animal": a.id, "stage": "goto", "stand": pawn.cell}
+	pawn.path.clear()
+	pawn.dirty = true
+	return true
+
+
+## Un compañero caído o desangrándose es urgente: quien puede curar deja lo que hace.
+func _maybe_rescue(sim: Simulation, pawn: Pawn) -> bool:
+	if pawn.job.get("type", "") in ["tend", "wait_tend", "defend"] or int(pawn.priorities.get("curar", 0)) == 0 \
+			or "medicina" in pawn.bio.get("disabled", []) or HealthSystem.needs_tending(pawn, sim.tick_count):
+		return false
+	var urgent := false
+	for p: Pawn in sim.pawns.values():
+		if p != pawn and not reserved_patients.has(p.id) and HealthSystem.needs_tending(p, sim.tick_count) \
+				and (HealthSystem.is_bleeding(p) or p.health["downed"]):
+			urgent = true
+			break
+	if not urgent:
+		return false
+	var job := _find_tend_job(sim, pawn)
+	if job.is_empty():
+		return false
+	var patient: Pawn = sim.pawns[job["patient"]]
+	if not (HealthSystem.is_bleeding(patient) or patient.health["downed"]):
+		return false
+	_abort(sim, pawn)
+	_assign(sim, pawn, job)
+	return true
+
+
+func _nearest_hunter(sim: Simulation, pawn: Pawn, radius: int) -> Animal:
+	var best: Animal = null
+	var best_d := radius * radius + 1
+	for a: Animal in sim.animals.animals.values():
+		if a.state != "hunt" or a.hp <= 0.0:
+			continue
+		var d := (a.cell - pawn.cell).length_squared()
+		if d < best_d:
+			best_d = d
+			best = a
+	return best
+
+
+func _do_defend(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
+	var a: Animal = sim.animals.animals.get(job["animal"])
+	if a == null or a.state != "hunt" or too_hurt_to_fight(pawn):
+		_abort(sim, pawn)  # se fue, murió o huye: vuelve a lo suyo
+		return
+	var dist: Vector2i = (a.cell - pawn.cell).abs()
+	if maxi(dist.x, dist.y) <= 1:
+		pawn.path.clear()
+		job["stage"] = "fight"
+		return  # el combate lo resuelve AnimalSystem
+	if pawn.is_moving() and (sim.tick_count + pawn.id) % DEFEND_REPATH != 0:
+		return
+	var stand := _stand_next_to(sim, pawn, a.cell)
+	if stand.is_empty():
+		_abort(sim, pawn)
+		return
+	job["stage"] = "goto"
+	job["stand"] = stand[0]
+	if pawn.progress > 0.0:
+		var p := sim.pathfinder.find_path(pawn.next_cell(), stand[0])
+		if not p.is_empty():
+			pawn.path.assign(p)
+	else:
+		pawn.path.assign(stand[1].slice(1))
+	pawn.dirty = true
+
+
 static func is_night(sim: Simulation) -> bool:
 	var m: int = sim.state.get("minute_of_day", 720)
 	return m >= 22 * 60 or m < 6 * 60
 
 
 func _find_job(sim: Simulation, pawn: Pawn) -> void:
+	if HealthSystem.needs_tending(pawn, sim.tick_count):
+		# Herido: espera a un médico, o se cura solo si no hay quién.
+		if reserved_patients.has(pawn.id) or _other_doctor_available(sim, pawn):
+			_assign(sim, pawn, {"type": "wait_tend", "stand": pawn.cell, "path": [pawn.cell], "left": WAIT_TEND_MAX})
+			return
+		if not "medicina" in pawn.bio.get("disabled", []):
+			_assign(sim, pawn, {"type": "tend", "work": "curar", "patient": pawn.id, "stand": pawn.cell,
+				"path": [pawn.cell], "left": float(TEND_TICKS)})
+			return
 	if sim.needs.enabled:
 		var need_job := {}
 		if pawn.needs["food"] < HUNGRY:
@@ -130,6 +245,8 @@ func _find_job(sim: Simulation, pawn: Pawn) -> void:
 		match work:
 			"cocinar":
 				job = _find_cook_job(sim, pawn)
+			"curar":
+				job = _find_tend_job(sim, pawn)
 			"talar", "minar", "recolectar":
 				job = _find_designation_job(sim, pawn, work)
 			"construir":
@@ -258,6 +375,68 @@ func _stockpile_cell_for(sim: Simulation, def_id: String, near: Vector2i) -> Vec
 	for c in _nearest(cells, near):
 		return c
 	return Vector2i(-1, -1)
+
+
+# --- Medicina ---
+
+func _other_doctor_available(sim: Simulation, patient: Pawn) -> bool:
+	for p: Pawn in sim.pawns.values():
+		if p != patient and HealthSystem.can_act(p) and int(p.priorities.get("curar", 0)) > 0 \
+				and not "medicina" in p.bio.get("disabled", []):
+			return true
+	return false
+
+
+func _find_tend_job(sim: Simulation, pawn: Pawn) -> Dictionary:
+	var patients := []
+	for p: Pawn in sim.pawns.values():
+		if p != pawn and not reserved_patients.has(p.id) and not p.is_moving() \
+				and HealthSystem.needs_tending(p, sim.tick_count):
+			patients.append(p)
+	patients.sort_custom(func(x, y):
+		# Primero los que se desangran o están caídos, después el más cercano.
+		var ux := int(HealthSystem.is_bleeding(x)) + int(x.health["downed"])
+		var uy := int(HealthSystem.is_bleeding(y)) + int(y.health["downed"])
+		if ux != uy:
+			return ux > uy
+		return Vector2(x.cell - pawn.cell).length_squared() < Vector2(y.cell - pawn.cell).length_squared())
+	for p: Pawn in patients:
+		var stand := _stand_next_to(sim, pawn, p.cell) if p.cell != pawn.cell else [pawn.cell, [pawn.cell]]
+		if not stand.is_empty():
+			return {"type": "tend", "work": "curar", "patient": p.id, "stand": stand[0], "path": stand[1],
+				"left": float(TEND_TICKS)}
+	return {}
+
+
+func _do_tend(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
+	var patient: Pawn = sim.pawns.get(job["patient"])
+	if patient == null or not HealthSystem.is_alive(patient) or not HealthSystem.needs_tending(patient, sim.tick_count):
+		_finish(sim, pawn)
+		return
+	var d: Vector2i = (patient.cell - pawn.cell).abs()
+	if maxi(d.x, d.y) > 1 or patient.is_moving():
+		_abort(sim, pawn)  # el paciente se fue
+		return
+	job["stage"] = "tend"
+	job["left"] -= work_speed(sim, pawn, "tend")
+	if job["left"] > 0:
+		return
+	var w := sim.health.tend_one(sim, pawn, patient)
+	if not w.is_empty():
+		if patient != pawn:
+			sim.needs.add_memory(sim, patient, "lo_curaron")
+		job_done.emit(pawn, {"type": "tend", "stage": "tend", "patient": patient.id, "target": patient.cell,
+			"quality": w["tended"], "wound": w["type"]})
+	if HealthSystem.needs_tending(patient, sim.tick_count):
+		job["left"] = float(TEND_TICKS)  # sigue con la próxima herida
+	else:
+		_finish(sim, pawn)
+
+
+func _do_wait_tend(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
+	job["left"] -= 1
+	if not HealthSystem.needs_tending(pawn, sim.tick_count) or job["left"] <= 0:
+		_finish(sim, pawn)
 
 
 # --- Necesidades y cocina ---
@@ -431,6 +610,11 @@ func _assign(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
 		"eat":
 			job["stage"] = "to_item"
 			reserved_items[job["from"]] = pawn.id
+		"tend":
+			job["stage"] = "goto"
+			reserved_patients[job["patient"]] = pawn.id
+		"wait_tend":
+			job["stage"] = "wait"
 		_:  # haul, cook
 			job["stage"] = "to_item"
 			reserved_items[job["from"]] = pawn.id
@@ -444,6 +628,9 @@ func _assign(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
 # --- Hacer el trabajo ---
 
 func _run_job(sim: Simulation, pawn: Pawn) -> void:
+	if pawn.job["type"] == "defend":
+		_do_defend(sim, pawn, pawn.job)
+		return
 	if pawn.is_moving():
 		return
 	var job := pawn.job
@@ -456,6 +643,8 @@ func _run_job(sim: Simulation, pawn: Pawn) -> void:
 		"eat": _do_eat(sim, pawn, job)
 		"sleep": _do_sleep(sim, pawn, job)
 		"cook": _do_cook(sim, pawn, job)
+		"tend": _do_tend(sim, pawn, job)
+		"wait_tend": _do_wait_tend(sim, pawn, job)
 
 
 func _target_still_valid(sim: Simulation, job: Dictionary) -> bool:
@@ -474,7 +663,7 @@ func work_speed(sim: Simulation, pawn: Pawn, kind: String) -> float:
 	var speed := 0.4 + 0.06 * level
 	for t in pawn.bio.get("traits", []):
 		speed *= float(sim.defs.get_def("traits", t).get("work_speed", 1.0))
-	return speed
+	return speed * float(pawn.health.get("work", 1.0))
 
 
 func _do_work(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
@@ -560,7 +749,7 @@ func _do_haul(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
 
 
 func _release(pawn: Pawn) -> void:
-	for dict in [reserved_targets, reserved_items]:
+	for dict in [reserved_targets, reserved_items, reserved_patients]:
 		for c in dict.keys():
 			if dict[c] == pawn.id:
 				dict.erase(c)

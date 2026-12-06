@@ -1,8 +1,43 @@
 [
-  {"id": "cocinar", "name": "Cocinar", "skill": "cocina", "order": 1},
-  {"id": "construir", "name": "Construir", "skill": "construccion", "order": 2},
-  {"id": "talar", "name": "Talar", "skill": "cultivo", "order": 3},
-  {"id": "recolectar", "name": "Recolectar", "skill": "cultivo", "order": 4},
-  {"id": "minar", "name": "Minar", "skill": "mineria", "order": 5},
-  {"id": "acarrear", "name": "Acarrear", "order": 6}
+  {
+    "id": "curar",
+    "name": "Curar",
+    "skill": "medicina",
+    "order": 0
+  },
+  {
+    "id": "cocinar",
+    "name": "Cocinar",
+    "skill": "cocina",
+    "order": 2
+  },
+  {
+    "id": "construir",
+    "name": "Construir",
+    "skill": "construccion",
+    "order": 3
+  },
+  {
+    "id": "talar",
+    "name": "Talar",
+    "skill": "cultivo",
+    "order": 4
+  },
+  {
+    "id": "recolectar",
+    "name": "Recolectar",
+    "skill": "cultivo",
+    "order": 5
+  },
+  {
+    "id": "minar",
+    "name": "Minar",
+    "skill": "mineria",
+    "order": 6
+  },
+  {
+    "id": "acarrear",
+    "name": "Acarrear",
+    "order": 7
+  }
 ]

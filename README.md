@@ -39,7 +39,16 @@ godot --path . -- --host
 
 WASD o flechas: mover cámara · Rueda: zoom · Botón del medio: arrastrar · Clic izquierdo: elegir colono · Clic derecho: mandarlo a esa celda.
 
-Barra de herramientas (abajo): Talar, Minar, Recolectar, Cancelar, Almacén, Quitar almacén, Pared (marca el borde del área), Puerta, Cama, Fogata. Se arrastra con clic izquierdo; Esc o clic derecho vuelve a Seleccionar. "Trabajos" abre la grilla de prioridades (1 = primero, — = no lo hace).
+Barra de herramientas (abajo): Talar, Minar, Recolectar, Cancelar, Almacén, Quitar almacén, Pared (marca el borde del área), Puerta, Cama, Fogata. Se arrastra con clic izquierdo; Esc o clic derecho vuelve a Seleccionar. "Trabajos" abre la grilla de prioridades (1 = primero, — = no lo hace). "Rastrero (prueba)" suelta un depredador en el borde del mapa.
+
+Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién se desangra, quién está caído, quién murió). La ficha del colono tiene una sección Salud con cada herida, su tratamiento e infección, la sangre perdida, el dolor y las capacidades.
+
+## Salud y combate
+
+- Cada herida (corte, contusión, fractura) cae en una parte del cuerpo. Los cortes sangran; perder mucha sangre o tener mucho dolor deja al colono caído, y si pierde toda la sangre o se destruye la cabeza o el torso, muere.
+- Curar (trabajo "Curar") venda la herida: la calidad depende de la habilidad de medicina, si el paciente está en su cama y si se cura a sí mismo. Un compañero caído o desangrándose es urgente: quien puede curar deja lo que hace.
+- Las heridas abiertas se pueden infectar: la infección compite con las defensas del cuerpo, y una herida tratada se defiende mejor. Las heridas graves dejan cicatriz.
+- Los colonos que pueden pelear (no cobardes, sin "combate" deshabilitado) salen a enfrentar a un depredador que caza cerca. El rastrero huye malherido o muere y deja carne.
 
 ## Pruebas automáticas
 
@@ -50,6 +59,9 @@ Barra de herramientas (abajo): Talar, Minar, Recolectar, Cancelar, Almacén, Qui
 - `--screenshot=ruta.png` y `--screenshot-after=N`: guarda una captura (por defecto a los 3 segundos).
 - `--show-work`: abre la grilla de prioridades al arrancar.
 - `--start-hour=H`: hora del día al empezar (por defecto 6).
+- `--test-predator` (cliente): suelta un rastrero y cierra con 0 cuando ya no está (muerto o huido), informando heridas y sucesos.
+- `--predator-at=N` (servidor o anfitrión): suelta un rastrero en el tick N.
+- `--select-wounded`: antes de la captura elige al colono más herido y le centra la cámara.
 - `--demo` (anfitrión o servidor): arma una colonia de ejemplo con recolección, tala, almacén, fogata y camas.
 
 Los logs quedan en la consola y en `user://logs/godot.log`

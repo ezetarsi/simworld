@@ -16,12 +16,16 @@ func tick(sim: Simulation) -> void:
 	for pawn: Pawn in sim.pawns.values():
 		if not pawn.is_moving():
 			continue
+		if not HealthSystem.can_act(pawn):
+			pawn.path.clear()
+			pawn.progress = 0.0
+			continue
 		var next := pawn.next_cell()
 		if not sim.pathfinder.is_walkable(next):
 			_replan(sim, pawn)
 			continue
 		var step_len := DIAGONAL if (next - pawn.cell).abs() == Vector2i.ONE else 1.0
-		pawn.progress += TILES_PER_TICK / (step_len * sim.map.move_cost(next))
+		pawn.progress += TILES_PER_TICK * float(pawn.health.get("move", 1.0)) / (step_len * sim.map.move_cost(next))
 		pawn.dirty = true
 		if pawn.progress >= 1.0:
 			pawn.cell = pawn.path.pop_front()

@@ -1,0 +1,5 @@
+[
+  {"id": "corte", "name": "Corte", "bleed": 0.00005, "pain": 1.0, "heal": 1.0, "open": true},
+  {"id": "contusion", "name": "Contusión", "bleed": 0.0, "pain": 1.2, "heal": 1.4, "open": false},
+  {"id": "fractura", "name": "Fractura", "bleed": 0.0, "pain": 2.0, "heal": 0.3, "open": false}
+]

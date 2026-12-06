@@ -8,6 +8,7 @@ const DESIGNATE := "designate"        # kind: cut | mine | harvest | cancel
 const PLACE_BUILDING := "place_building"
 const STOCKPILE := "stockpile"        # on: true agrega, false quita
 const SET_PRIORITY := "set_priority"
+const SPAWN_ANIMAL := "spawn_animal"   # herramienta de prueba: suelta un depredador en el borde
 
 const MAX_AREA := 2500  # celdas por orden
 
@@ -34,6 +35,10 @@ static func stockpile(rect: Rect2i, on: bool) -> Dictionary:
 	return {"type": STOCKPILE, "rect": rect, "on": on}
 
 
+static func spawn_animal(def_id: String) -> Dictionary:
+	return {"type": SPAWN_ANIMAL, "def": def_id}
+
+
 static func set_priority(pawn_id: int, work: String, value: int) -> Dictionary:
 	return {"type": SET_PRIORITY, "pawn": pawn_id, "work": work, "value": value}
 
@@ -48,6 +53,12 @@ static func validate(sim: Simulation, cmd: Dictionary, _peer_id: int) -> String:
 				return "no existe el colono %s" % cmd["pawn"]
 			if not sim.pathfinder.is_walkable(cmd["target"]):
 				return "no se puede caminar a %s" % cmd["target"]
+			if not HealthSystem.can_act(sim.pawns[cmd["pawn"]]):
+				return "%s no puede moverse" % sim.pawns[cmd["pawn"]].name
+			return ""
+		SPAWN_ANIMAL:
+			if typeof(cmd.get("def")) != TYPE_STRING or sim.defs.get_def("animals", cmd["def"]).is_empty():
+				return "animal desconocido"
 			return ""
 		DESIGNATE:
 			if not cmd.get("kind") in ["cut", "mine", "harvest", "cancel"]:
@@ -133,6 +144,12 @@ static func apply(sim: Simulation, cmd: Dictionary) -> bool:
 			for c in cmd["cells"]:
 				if can_place_building(sim, c):
 					sim.layers.set_building(c, {"def": cmd["def"], "built": false, "progress": 0.0, "delivered": {}})
+			return true
+		SPAWN_ANIMAL:
+			var c := AnimalSystem.edge_cell(sim)
+			if c == Vector2i(-1, -1):
+				return false
+			sim.animals.spawn(sim, cmd["def"], c)
 			return true
 		SET_PRIORITY:
 			var pawn: Pawn = sim.pawns[cmd["pawn"]]

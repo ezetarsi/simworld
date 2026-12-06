@@ -13,6 +13,9 @@ extends Node
 ##   --speed=1..3            velocidad inicial del servidor
 ##   --start-hour=H          hora del día al empezar (por defecto 6)
 ##   --demo                  (anfitrión o servidor) arma una colonia de ejemplo: recolectar, talar, almacén, fogata y camas
+##   --test-predator         el cliente suelta un rastrero y espera a que muera o huya (informa heridas)
+##   --select-wounded        antes de la captura elige al colono más herido y centra la cámara
+##   --predator-at=N         (anfitrión o servidor) suelta un rastrero en el tick N
 
 const LOG_EVERY_TICKS := 100  # 5 segundos a x1
 const SYNC_EVERY_TICKS := 2   # 10 veces por segundo a x1
@@ -34,6 +37,9 @@ var _work_panel: WorkPanel
 var _tool_buttons: Dictionary = {}
 var _test_target := Vector2i(-1, -1)
 var _test_pawn: int = -1
+var _test_predator_state := ""  # "" sin prueba, "esperando", "visto"
+var _alerts_label: RichTextLabel
+var _events_label: Label
 
 
 func _ready() -> void:
@@ -59,6 +65,8 @@ func _ready() -> void:
 	if args.has("quit-after-seconds"):
 		get_tree().create_timer(float(args["quit-after-seconds"])).timeout.connect(_on_quit_timer)
 
+	if args.has("screenshot") and args.has("select-wounded"):
+		get_tree().create_timer(maxf(0.1, float(args.get("screenshot-after", 3.0)) - 1.0)).timeout.connect(_select_most_wounded)
 	if args.has("screenshot"):
 		get_tree().create_timer(float(args.get("screenshot-after", 3.0))).timeout.connect(func():
 			var path := String(args["screenshot"])
@@ -162,9 +170,13 @@ func _after_tick() -> void:
 			Net.broadcast_pawn_status(status)
 			client.apply_pawn_status(status)
 		var changes := sim.collect_pawn_changes(t % FULL_SYNC_EVERY_TICKS == 0)
-		Net.broadcast_tick(t, sim.state, changes)
-		client.apply_tick(t, sim.state, changes)
+		var animals := sim.animals.collect_sync()
+		Net.broadcast_tick(t, sim.state, changes, animals)
+		client.apply_tick(t, sim.state, changes, animals)
 		_show_time(sim.state)
+	if args.has("predator-at") and t == int(args["predator-at"]):
+		Log.info("main", "Suelto un rastrero (--predator-at)")
+		sim.queue_command(SimCommands.spawn_animal("rastrero"), 1)
 	if quit_after_ticks > 0 and t >= quit_after_ticks:
 		Log.info("main", "Llegó a %d ticks, cerrando OK" % t)
 		get_tree().quit(0)
@@ -196,10 +208,15 @@ func _on_snapshot_received(snap: Dictionary) -> void:
 		_start_test_move()
 	if args.has("test-work"):
 		_start_test_work()
+	if args.has("test-predator"):
+		_test_predator_state = "esperando"
+		Log.info("prueba", "Suelto un rastrero")
+		Net.send_command(SimCommands.spawn_animal("rastrero"))
 
 
-func _on_tick_received(tick_count: int, state: Dictionary, pawn_changes: Array) -> void:
-	client.apply_tick(tick_count, state, pawn_changes)
+func _on_tick_received(tick_count: int, state: Dictionary, pawn_changes: Array, animals: Array) -> void:
+	client.apply_tick(tick_count, state, pawn_changes, animals)
+	_check_test_predator()
 	_show_time(state)
 	if tick_count % LOG_EVERY_TICKS == 0:
 		Log.info("cliente", "tick %d recibido | %s" % [tick_count, TimeOfDaySystem.format_time(state)])
@@ -283,7 +300,46 @@ func _check_test_work() -> void:
 	get_tree().quit(0)
 
 
+func _check_test_predator() -> void:
+	if _test_predator_state == "":
+		return
+	if _test_predator_state == "esperando":
+		if not client.animals.is_empty():
+			_test_predator_state = "visto"
+			Log.info("prueba", "Rastrero a la vista (tick %d)" % client.tick)
+		return
+	if not client.animals.is_empty():
+		return
+	var heridos := []
+	for p: Dictionary in client.pawns.values():
+		var h: Dictionary = p.get("health", {})
+		var n: int = h.get("wounds", []).size()
+		if n > 0 or p.get("dead", false):
+			heridos.append("%s: %d heridas%s" % [p["name"], n, " (muerto)" if p.get("dead", false) else ""])
+	Log.info("prueba", "OK: el rastrero ya no está (tick %d). Heridos: %s. Sucesos: %s" % [
+		client.tick, heridos, client.layers.events])
+	_test_predator_state = ""
+	get_tree().quit(0)
+
+
+func _select_most_wounded() -> void:
+	var best := -1
+	var most := -1
+	for id in client.pawns:
+		var n: int = client.pawns[id].get("health", {}).get("wounds", []).size()
+		if n > most:
+			most = n
+			best = id
+	if best != -1 and view != null:
+		view._select(best)
+		view.camera.position = view.cell_to_world(Vector2(client.pawns[best]["cell"]))
+
+
 func _on_quit_timer() -> void:
+	if _test_predator_state != "":
+		Log.error("prueba", "FALLA: el rastrero sigue (estado %s)" % _test_predator_state)
+		get_tree().quit(2)
+		return
 	if not _test_walls.is_empty():
 		Log.error("prueba", "FALLA: las paredes no se terminaron a tiempo")
 		get_tree().quit(2)
@@ -337,10 +393,12 @@ func _build_ui() -> void:
 	layer.add_child(_work_panel)
 	view.selection_changed.connect(func(id: int):
 		_sheet.show_colonist(client.pawns.get(id, {})))
+	_build_alerts(layer)
 	var refresh := Timer.new()
 	refresh.wait_time = 0.5
 	refresh.autostart = true
 	refresh.timeout.connect(func():
+		_refresh_alerts()
 		if view.selected_id != -1 and _sheet.visible:
 			_sheet.show_colonist(client.pawns.get(view.selected_id, {})))
 	add_child(refresh)
@@ -384,6 +442,57 @@ func _build_toolbar(layer: CanvasLayer) -> void:
 	work_btn.focus_mode = Control.FOCUS_NONE
 	work_btn.toggled.connect(func(on: bool): _work_panel.visible = on)
 	bar.add_child(work_btn)
+	var pred_btn := Button.new()
+	pred_btn.text = "Rastrero (prueba)"
+	pred_btn.focus_mode = Control.FOCUS_NONE
+	pred_btn.pressed.connect(func(): Net.send_command(SimCommands.spawn_animal("rastrero")))
+	bar.add_child(pred_btn)
+
+
+## Alertas fijas (sangrando, caído, muerto) y últimos sucesos, abajo a la izquierda sobre la barra.
+func _build_alerts(layer: CanvasLayer) -> void:
+	var box := VBoxContainer.new()
+	box.anchor_top = 1.0
+	box.anchor_bottom = 1.0
+	box.offset_left = 12
+	box.offset_top = -240
+	box.offset_bottom = -52
+	box.custom_minimum_size = Vector2(420, 0)
+	box.alignment = BoxContainer.ALIGNMENT_END
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(box)
+	_events_label = Label.new()
+	_events_label.add_theme_font_size_override("font_size", 13)
+	_events_label.add_theme_color_override("font_color", Color(0.9, 0.88, 0.8))
+	_events_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_events_label.add_theme_constant_override("outline_size", 4)
+	box.add_child(_events_label)
+	_alerts_label = RichTextLabel.new()
+	_alerts_label.bbcode_enabled = true
+	_alerts_label.fit_content = true
+	_alerts_label.scroll_active = false
+	_alerts_label.custom_minimum_size = Vector2(420, 0)
+	_alerts_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_alerts_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_alerts_label.add_theme_constant_override("outline_size", 4)
+	box.add_child(_alerts_label)
+	client.layers.event_logged.connect(func(_t: String): _refresh_alerts())
+
+
+func _refresh_alerts() -> void:
+	if _alerts_label == null:
+		return
+	var recent: Array = client.layers.events.slice(maxi(0, client.layers.events.size() - 4))
+	_events_label.text = "\n".join(recent)
+	var lines := []
+	for p: Dictionary in client.pawns.values():
+		if p.get("dead", false):
+			lines.append("[color=#9a9a9a]✝ %s murió[/color]" % p["name"])
+		elif p.get("downed", false):
+			lines.append("[color=#ff9040]▼ %s está caído y necesita ayuda[/color]" % p["name"])
+		elif p.get("bleeding", false):
+			lines.append("[color=#ff4a4a]● %s se está desangrando[/color]" % p["name"])
+	_alerts_label.text = "\n".join(lines)
 
 
 func _build_menu() -> void:

@@ -47,6 +47,8 @@ func show_colonist(pawn: Dictionary) -> void:
 		var v: int = t[1]
 		_text("%s%d  %s" % ["+" if v > 0 else "", v, label], false, Color("8fd16a") if v > 0 else Color("e57373"))
 
+	_health_section(pawn)
+
 	_section("Historia")
 	for slot in ["childhood", "adulthood"]:
 		var b: Dictionary = Defs.get_def("backstories", bio[slot])
@@ -76,6 +78,47 @@ func show_colonist(pawn: Dictionary) -> void:
 	for sk in bio["skills"]:
 		_skill_row(sk, bio["skills"][sk], sk in bio["disabled"])
 	show()
+
+
+func _health_section(pawn: Dictionary) -> void:
+	var h: Dictionary = pawn.get("health", {})
+	if h.is_empty():
+		return
+	_section("Salud")
+	if h.get("dead", false):
+		_text("Murió: %s" % h.get("cause", ""), false, Color("e57373"))
+		return
+	if h.get("downed", false):
+		_text("Tirado en el piso, no puede moverse", false, Color("e57373"))
+	if h["wounds"].is_empty() and h["scars"].is_empty() and h.get("blood", 0.0) <= 0.0:
+		_text("Sano", true)
+	if h.get("blood", 0.0) > 0.0:
+		_bar_row("Sangre perdida", h["blood"], Color("c0202a"))
+	if h.get("pain", 0.0) > 0.0:
+		_bar_row("Dolor", h["pain"], Color("e8c25a"))
+	if h.get("move", 1.0) < 1.0 or h.get("work", 1.0) < 1.0:
+		_text("Movimiento %d%% · Trabajo %d%%" % [roundi(h["move"] * 100), roundi(h["work"] * 100)], true)
+	for w in h["wounds"]:
+		var part: String = Defs.get_def("body_parts", w["part"]).get("name", w["part"])
+		var kind: String = Defs.get_def("wounds", w["type"]).get("name", w["type"])
+		var state := "sin tratar" if w["tended"] < 0 else "tratada (%d%%)" % roundi(w["tended"] * 100)
+		var bleeding: bool = w["type"] == "corte" and w["tended"] < 0
+		_text("%s: %s %s, %s%s" % [part, kind.to_lower(), _sev_word(w["sev"]), state, " · sangra" if bleeding else ""],
+			false, Color("e57373") if w["tended"] < 0 else Color("d6dde4"))
+		if w["infection"] >= 0.0:
+			_text("   Infección %d%% contra defensas %d%%" % [roundi(w["infection"] * 100), roundi(w["immunity"] * 100)],
+				false, Color("e8c25a"))
+	for sc in h["scars"]:
+		var part2: String = Defs.get_def("body_parts", sc["part"]).get("name", sc["part"])
+		_text("%s: %s" % [part2, sc["kind"].to_lower()], true)
+
+
+func _sev_word(sev: float) -> String:
+	if sev < 4:
+		return "leve"
+	if sev < 10:
+		return "moderado"
+	return "grave"
 
 
 func _mood_color(m: float) -> Color:

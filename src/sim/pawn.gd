@@ -20,6 +20,8 @@ var memories: Array = []        # [{"id", "until"}] pensamientos que duran un ti
 var sleeping: bool = false
 var bed: Vector2i = Vector2i(-1, -1)  # cama asignada
 var temp: float = 14.0          # temperatura donde está parado
+var health: Dictionary = {}     # ver HealthSystem
+var attack_cd: int = 0
 
 
 func _init() -> void:
@@ -32,6 +34,7 @@ func _init() -> void:
 	thoughts = []
 	memories = []
 	bio = {}
+	health = HealthSystem.new_health()
 
 
 func next_cell() -> Vector2i:
@@ -46,7 +49,7 @@ func to_dict() -> Dictionary:
 	return {"id": id, "name": name, "bio": bio, "cell": cell, "path": Array(path), "progress": progress,
 		"job": job.duplicate(true), "carry": carry.duplicate(), "priorities": priorities.duplicate(), "forced": forced,
 		"needs": needs.duplicate(), "mood": mood, "thoughts": thoughts.duplicate(true), "memories": memories.duplicate(true),
-		"sleeping": sleeping, "bed": bed, "temp": temp}
+		"sleeping": sleeping, "bed": bed, "temp": temp, "health": health.duplicate(true), "attack_cd": attack_cd}
 
 
 static func from_dict(d: Dictionary) -> Pawn:
@@ -69,13 +72,16 @@ static func from_dict(d: Dictionary) -> Pawn:
 	p.sleeping = d.get("sleeping", false)
 	p.bed = d.get("bed", Vector2i(-1, -1))
 	p.temp = d.get("temp", 14.0)
+	p.health = d.get("health", HealthSystem.new_health())
+	p.attack_cd = d.get("attack_cd", 0)
 	return p
 
 
 ## Lo mínimo que necesita un cliente para dibujarlo.
 func to_sync() -> Dictionary:
 	return {"id": id, "cell": cell, "next": next_cell(), "progress": progress,
-		"job": JobSystem.label(job, forced), "carry": carry, "sleeping": sleeping}
+		"job": JobSystem.label(job, forced), "carry": carry, "sleeping": sleeping,
+		"downed": health["downed"], "dead": health["dead"], "bleeding": HealthSystem.is_bleeding(self)}
 
 
 ## Estado que cambia despacio (necesidades, ánimo, prioridades). Viaja por canal
@@ -83,4 +89,15 @@ func to_sync() -> Dictionary:
 func to_status() -> Dictionary:
 	return {"id": id, "priorities": priorities,
 		"needs": {"food": snappedf(needs["food"], 0.01), "rest": snappedf(needs["rest"], 0.01)},
-		"mood": snappedf(mood, 0.01), "thoughts": thoughts, "temp": temp}
+		"mood": snappedf(mood, 0.01), "thoughts": thoughts, "temp": temp, "health": _health_summary()}
+
+
+func _health_summary() -> Dictionary:
+	var wounds := []
+	for w in health["wounds"]:
+		wounds.append({"part": w["part"], "type": w["type"], "sev": snappedf(w["sev"], 0.1),
+			"tended": snappedf(w["tended"], 0.01), "infection": snappedf(w["infection"], 0.01),
+			"immunity": snappedf(w["immunity"], 0.01)})
+	return {"wounds": wounds, "blood": snappedf(health["blood"], 0.01), "pain": snappedf(health["pain"], 0.01),
+		"downed": health["downed"], "dead": health["dead"], "cause": health["cause"], "scars": health["scars"],
+		"move": snappedf(health["move"], 0.01), "work": snappedf(health["work"], 0.01)}

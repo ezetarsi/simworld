@@ -23,6 +23,9 @@ func _initialize() -> void:
 	_test_jobs_replicate_and_determinism()
 	_test_needs()
 	_test_survive_five_days()
+	_test_health()
+	_test_predator()
+	_test_defend_and_rescue()
 	if _defs_cache:
 		_defs_cache.free()
 	print("Pruebas: %d chequeos, %d fallas" % [_checks, _failures])
@@ -346,7 +349,7 @@ func _test_jobs() -> void:
 	var sim := _new_sim(77)
 	sim.needs.enabled = false  # acá probamos solo el trabajo
 	var defs := _defs()
-	check(defs.count("work_types") == 6, "hay 6 tipos de trabajo")
+	check(defs.count("work_types") == 7, "hay 7 tipos de trabajo")
 	for p: Pawn in sim.pawns.values():
 		for w in p.priorities:
 			var skill: String = defs.get_def("work_types", w).get("skill", "")
@@ -544,3 +547,131 @@ func _test_survive_five_days() -> void:
 	check(fed, "a los 5 días todos están alimentados")
 	check(sim.pawns.values().all(func(p): return p.mood > 0.3), "a los 5 días nadie está deprimido")
 	check(sim.pawns.values().any(func(p): return p.bed != Vector2i(-1, -1)), "usan las camas")
+
+
+func _no_doctors(sim: Simulation) -> void:
+	for p: Pawn in sim.pawns.values():
+		p.priorities["curar"] = 0
+		if not "medicina" in p.bio["disabled"]:
+			p.bio["disabled"].append("medicina")  # ni siquiera se curan solos
+
+
+func _test_health() -> void:
+	# Una herida grave sin tratar mata.
+	var sim := _new_sim(61)
+	_no_doctors(sim)
+	var victim: Pawn = sim.pawns[1]
+	sim.health.add_wound(sim, victim, "brazo_izq", "corte", 25.0)
+	check(HealthSystem.is_bleeding(victim), "un corte sin tratar sangra")
+	_run(sim, 2000, func(): return not HealthSystem.is_alive(victim))
+	check(not HealthSystem.is_alive(victim), "una herida grave sin tratar mata (%s)" % victim.health["cause"])
+	check(victim.health["cause"] == "se desangró", "murió desangrado")
+	check(sim.pawns[2].memories.any(func(m): return m["id"] == "murio_companero"), "los demás lo lamentan")
+	var before: Vector2i = victim.cell
+	_run(sim, 50, func(): return false)
+	check(victim.cell == before and victim.job.is_empty(), "un muerto no se mueve ni trabaja")
+
+	# Un médico la atiende: deja de desangrarse y se cura.
+	var sim2 := _new_sim(61)
+	var patient: Pawn = sim2.pawns[1]
+	sim2.health.add_wound(sim2, patient, "brazo_izq", "corte", 25.0)
+	var tended_at := _run(sim2, 600, func(): return patient.health["wounds"].all(func(w): return w["tended"] >= 0.0))
+	check(tended_at != -1, "un médico atiende la herida (tick %d)" % sim2.tick_count)
+	var healed_at := _run(sim2, 8000, func(): return patient.health["wounds"].is_empty() or not HealthSystem.is_alive(patient))
+	check(HealthSystem.is_alive(patient) and healed_at != -1, "con tratamiento sobrevive y la herida cierra")
+
+	# La calidad del tratamiento decide la secuela.
+	var sim3 := _new_sim(62)
+	var hs := sim3.health
+	var good := {"part": "pierna_der", "type": "fractura", "sev": 0.0, "max_sev": 12.0, "tended": 0.8}
+	var bad := {"part": "pierna_der", "type": "fractura", "sev": 0.0, "max_sev": 12.0, "tended": 0.2}
+	var untended_cut := {"part": "torso", "type": "corte", "sev": 0.0, "max_sev": 10.0, "tended": -1.0}
+	check(hs._scar_for(sim3, good).is_empty(), "una fractura bien tratada no deja secuela")
+	check(hs._scar_for(sim3, bad)["kind"] == "Hueso mal soldado", "una fractura mal tratada queda mal soldada")
+	check(hs._scar_for(sim3, untended_cut)["kind"] == "Cicatriz", "un corte sin tratar deja cicatriz")
+	var lame: Pawn = sim3.pawns[2]
+	lame.health["scars"].append(hs._scar_for(sim3, bad))
+	hs._update_capacities(sim3, lame)
+	check(lame.health["move"] < 0.85, "con la pierna mal soldada camina más lento (%.2f)" % lame.health["move"])
+	var doc: Pawn = sim3.pawns[1]
+	doc.bio["skills"]["medicina"]["level"] = 18
+	var q_good := HealthSystem.tend_quality(sim3, doc, lame)
+	doc.bio["skills"]["medicina"]["level"] = 0
+	var q_bad := HealthSystem.tend_quality(sim3, doc, lame)
+	check(q_good > q_bad + 0.3, "un buen médico trata mejor (%.2f contra %.2f)" % [q_good, q_bad])
+
+	# Dolor fuerte: queda caído y no puede moverse.
+	var sim4 := _new_sim(63)
+	_no_doctors(sim4)
+	var hurt: Pawn = sim4.pawns[1]
+	sim4.health.add_wound(sim4, hurt, "pierna_izq", "fractura", 22.0)
+	sim4.health.add_wound(sim4, hurt, "brazo_der", "fractura", 20.0)
+	check(hurt.health["downed"], "con dos fracturas graves queda caído (dolor %.2f)" % hurt.health["pain"])
+	check(sim4.queue_command(SimCommands.move_pawn(1, hurt.cell + Vector2i(1, 0)), 1) != "", "a un caído no se lo puede mandar a caminar")
+	sim4.health.add_wound(sim4, hurt, "cabeza", "contusion", 26.0)
+	check(not HealthSystem.is_alive(hurt), "un golpe en la cabeza que supera su resistencia mata")
+
+	# Infección: sin tratar mata; tratada todos los días se vence.
+	var sim5 := _new_sim(64)
+	_no_doctors(sim5)
+	var inf: Pawn = sim5.pawns[1]
+	var w := sim5.health.add_wound(sim5, inf, "pierna_izq", "corte", 3.0)
+	w["infection"] = 0.0
+	_run(sim5, 3000, func(): return not HealthSystem.is_alive(inf))
+	check(not HealthSystem.is_alive(inf) and inf.health["cause"].begins_with("infección"), "una infección sin tratar mata")
+	var sim6 := _new_sim(64)
+	var inf2: Pawn = sim6.pawns[1]
+	var w2 := sim6.health.add_wound(sim6, inf2, "pierna_izq", "corte", 3.0)
+	w2["infection"] = 0.0
+	_run(sim6, 3000, func(): return w2["infection"] < 0.0 or not HealthSystem.is_alive(inf2))
+	check(HealthSystem.is_alive(inf2) and w2["infection"] < 0.0, "con tratamiento diario la infección se vence")
+
+
+func _test_predator() -> void:
+	var sim := _new_sim(71)
+	check(sim.queue_command(SimCommands.spawn_animal("rastrero"), 1) == "", "se puede soltar un rastrero")
+	check(sim.queue_command(SimCommands.spawn_animal("dragon"), 1) != "", "rechaza animales desconocidos")
+	sim.step()
+	check(sim.animals.animals.size() == 1, "aparece un rastrero")
+	var a: Animal = sim.animals.animals.values()[0]
+	var c := a.cell
+	check(c.x == 0 or c.y == 0 or c.x == sim.map.width - 1 or c.y == sim.map.height - 1, "aparece en el borde (%s)" % c)
+	var wounded := func(): return sim.pawns.values().any(func(p): return not p.health["wounds"].is_empty())
+	var hit_at := _run(sim, 3000, wounded)
+	check(hit_at != -1, "el rastrero llega y muerde a alguien (tick %d)" % sim.tick_count)
+	var gone := _run(sim, 4000, func(): return sim.animals.animals.is_empty())
+	check(gone != -1, "el rastrero termina muerto o huyendo")
+	check(sim.layers.count_items("carne") > 0 or a.hp > 0, "si lo mataron deja carne")
+	# Mismo resultado con la misma semilla (combate determinista).
+	var b := _new_sim(71)
+	b.queue_command(SimCommands.spawn_animal("rastrero"), 1)
+	for i in sim.tick_count:
+		b.step()
+	var same := true
+	for id in sim.pawns:
+		same = same and sim.pawns[id].health == b.pawns[id].health
+	check(same, "el combate da lo mismo con la misma semilla")
+
+
+func _test_defend_and_rescue() -> void:
+	# Los que pueden pelear salen a defender cuando un depredador caza cerca.
+	var sim := _new_sim(71)
+	sim.queue_command(SimCommands.spawn_animal("rastrero"), 1)
+	var defending := func(): return sim.pawns.values().any(func(p): return p.job.get("type", "") == "defend")
+	check(_run(sim, 3000, defending) != -1, "un colono sale a defender del rastrero")
+	_run(sim, 4000, func(): return sim.animals.animals.is_empty())
+	_run(sim, 30, func(): return false)
+	check(not defending.call(), "al irse el rastrero dejan de defender")
+	# Un compañero caído y desangrándose es urgente: alguien deja lo que hace para curarlo.
+	var b := _new_sim(5)
+	_setup_work_scenario(b)
+	_run(b, 200, func(): return false)
+	var victim: Pawn = b.pawns.values()[0]
+	for part in ["brazo_izq", "pierna_der", "brazo_der"]:
+		b.health.add_wound(b, victim, part, "corte", 12.0)
+	victim.health["blood"] = 0.5
+	var rescued := func(): return b.jobs.reserved_patients.has(victim.id)
+	check(_run(b, 60, rescued) != -1, "alguien sale a atender a %s enseguida" % victim.name)
+	_run(b, 600, func(): return not HealthSystem.is_bleeding(victim))
+	check(HealthSystem.is_alive(victim), "%s sobrevive gracias a la atención" % victim.name)
+

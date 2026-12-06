@@ -1,0 +1,8 @@
+[
+  {"id": "cabeza", "name": "Cabeza", "hp": 25, "vital": true, "hit_weight": 10},
+  {"id": "torso", "name": "Torso", "hp": 40, "vital": true, "hit_weight": 30},
+  {"id": "brazo_izq", "name": "Brazo izquierdo", "hp": 30, "limb": "arm", "hit_weight": 15},
+  {"id": "brazo_der", "name": "Brazo derecho", "hp": 30, "limb": "arm", "hit_weight": 15},
+  {"id": "pierna_izq", "name": "Pierna izquierda", "hp": 30, "limb": "leg", "hit_weight": 15},
+  {"id": "pierna_der", "name": "Pierna derecha", "hp": 30, "limb": "leg", "hit_weight": 15}
+]

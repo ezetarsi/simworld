@@ -63,6 +63,8 @@ func tick(sim: Simulation) -> void:
 			if b["def"] == "fogata" and b["built"]:
 				_fires.append(c)
 	for pawn: Pawn in sim.pawns.values():
+		if not HealthSystem.is_alive(pawn):
+			continue
 		var food_rate := FOOD_PER_TICK * _trait_factor(sim, pawn, "hunger_rate")
 		if pawn.sleeping:
 			food_rate *= 0.5
@@ -93,6 +95,11 @@ func update_mood(sim: Simulation, pawn: Pawn) -> void:
 		active.append("agotado")
 	elif rest < 0.2:
 		active.append("cansado")
+	var pain: float = pawn.health.get("pain", 0.0)
+	if pain >= 0.5:
+		active.append("mucho_dolor")
+	elif pain >= 0.15:
+		active.append("dolor")
 	var temp := ambient_temp(sim, pawn.cell)
 	pawn.temp = snappedf(temp, 0.1)
 	var comfort := comfort_range(sim, pawn)
