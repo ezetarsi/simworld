@@ -4,6 +4,7 @@ extends Node2D
 ## Clic izquierdo: elegir colono. Clic derecho: mandarlo a esa celda.
 
 signal hovered_cell_changed(cell: Vector2i)
+signal selection_changed(pawn_id: int)
 
 const TILE := TileArt.TILE
 
@@ -61,6 +62,7 @@ func _on_map_loaded() -> void:
 	for v in _pawn_views.values():
 		v.queue_free()
 	_pawn_views.clear()
+	selected_id = -1
 	camera.position = cell_to_world(Vector2(map.width, map.height) * 0.5)
 	Log.info("vista", "Mapa dibujado: %dx%d" % [map.width, map.height])
 
@@ -85,6 +87,7 @@ func _select(id: int) -> void:
 	selected_id = id
 	if _pawn_views.has(id):
 		_pawn_views[id].selected = true
+	selection_changed.emit(id)
 
 
 func _process(_delta: float) -> void:

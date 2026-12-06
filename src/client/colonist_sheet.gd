@@ -1,0 +1,132 @@
+class_name ColonistSheet
+extends PanelContainer
+## Ficha del colono elegido: quién es, de dónde viene, cómo es y qué sabe hacer.
+
+const WIDTH := 360
+const PASSION_TEXT := ["", "  interés", "  pasión"]
+const PASSION_COLORS := [Color(0, 0, 0, 0), Color("e8c25a"), Color("ff8a3d")]
+
+var _box: VBoxContainer
+
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(WIDTH, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.08, 0.09, 0.11, 0.92)
+	style.set_corner_radius_all(6)
+	style.set_content_margin_all(14)
+	add_theme_stylebox_override("panel", style)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(WIDTH - 28, 660)
+	add_child(scroll)
+	_box = VBoxContainer.new()
+	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_box.add_theme_constant_override("separation", 6)
+	scroll.add_child(_box)
+	hide()
+
+
+func show_colonist(bio: Dictionary) -> void:
+	for c in _box.get_children():
+		c.queue_free()
+	if bio.is_empty():
+		hide()
+		return
+	_title(ColonistGen.full_name(bio), 20)
+	_text("%d años" % bio["age"], true)
+
+	_section("Historia")
+	for slot in ["childhood", "adulthood"]:
+		var b: Dictionary = Defs.get_def("backstories", bio[slot])
+		_text("%s: %s" % ["Infancia" if slot == "childhood" else "Adultez", b.get("title", bio[slot])])
+		_text(String(b.get("desc", "")).format({"name": bio["first_name"]}), true)
+	if not bio["disabled"].is_empty():
+		var names: PackedStringArray = []
+		for sk in bio["disabled"]:
+			names.append(Defs.get_def("skills", sk).get("name", sk))
+		_text("No hace: " + ", ".join(names), false, Color("e57373"))
+
+	_section("Rasgos")
+	if bio["traits"].is_empty():
+		_text("Sin rasgos destacados", true)
+	for t in bio["traits"]:
+		var d: Dictionary = Defs.get_def("traits", t)
+		var l := _text("%s: %s" % [d.get("name", t), d.get("desc", "")])
+		l.tooltip_text = d.get("desc", "")
+
+	_section("Personalidad")
+	var traits_text: PackedStringArray = []
+	for axis in ColonistGen.PERSONALITY_AXES:
+		traits_text.append(ColonistGen.personality_label(axis, bio["personality"][axis]))
+	_text(" · ".join(traits_text))
+
+	_section("Habilidades")
+	for sk in bio["skills"]:
+		_skill_row(sk, bio["skills"][sk], sk in bio["disabled"])
+	show()
+
+
+func _title(text: String, size: int) -> void:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	_box.add_child(l)
+
+
+func _section(text: String) -> void:
+	var sep := HSeparator.new()
+	_box.add_child(sep)
+	var l := Label.new()
+	l.text = text.to_upper()
+	l.add_theme_font_size_override("font_size", 12)
+	l.add_theme_color_override("font_color", Color("9aa5b1"))
+	_box.add_child(l)
+
+
+func _text(text: String, quiet: bool = false, color: Color = Color.WHITE) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(WIDTH - 40, 0)
+	l.add_theme_font_size_override("font_size", 13)
+	if quiet:
+		l.add_theme_color_override("font_color", Color("b8c0c8"))
+	elif color != Color.WHITE:
+		l.add_theme_color_override("font_color", color)
+	_box.add_child(l)
+	return l
+
+
+func _skill_row(skill_id: String, info: Dictionary, disabled: bool) -> void:
+	var row := HBoxContainer.new()
+	var name_l := Label.new()
+	name_l.text = Defs.get_def("skills", skill_id).get("name", skill_id)
+	name_l.custom_minimum_size = Vector2(100, 0)
+	name_l.add_theme_font_size_override("font_size", 13)
+	row.add_child(name_l)
+	var bar := ProgressBar.new()
+	bar.max_value = ColonistGen.MAX_SKILL
+	bar.value = info["level"]
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(120, 14)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color("5b8def") if not disabled else Color("555555")
+	bar.add_theme_stylebox_override("fill", fill)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(1, 1, 1, 0.08)
+	bar.add_theme_stylebox_override("background", bg)
+	row.add_child(bar)
+	var val := Label.new()
+	val.text = "  —" if disabled else "  %d" % info["level"]
+	val.add_theme_font_size_override("font_size", 13)
+	row.add_child(val)
+	var p: int = info["passion"]
+	if p > 0:
+		var pl := Label.new()
+		pl.text = PASSION_TEXT[p]
+		pl.add_theme_font_size_override("font_size", 12)
+		pl.add_theme_color_override("font_color", PASSION_COLORS[p])
+		row.add_child(pl)
+	_box.add_child(row)

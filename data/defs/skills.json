@@ -1,0 +1,8 @@
+[
+  {"id": "construccion", "name": "Construcción", "work": "Construir y reparar"},
+  {"id": "cultivo", "name": "Cultivo", "work": "Sembrar, cosechar y recolectar"},
+  {"id": "cocina", "name": "Cocina", "work": "Cocinar y conservar comida"},
+  {"id": "medicina", "name": "Medicina", "work": "Curar heridas y enfermedades"},
+  {"id": "combate", "name": "Combate", "work": "Pelear y cazar"},
+  {"id": "mineria", "name": "Minería", "work": "Minar piedra y metales"}
+]

@@ -20,6 +20,7 @@ func apply_snapshot(snap: Dictionary) -> void:
 		var path: Array = d.get("path", [])
 		pawns[int(d["id"])] = {
 			"name": d["name"],
+			"bio": d.get("bio", {}),
 			"cell": d["cell"],
 			"next": path[0] if not path.is_empty() else d["cell"],
 			"progress": float(d.get("progress", 0.0)),

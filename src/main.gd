@@ -24,6 +24,7 @@ var _menu: VBoxContainer
 var _status_label: Label
 var _time_label: Label
 var _hover_label: Label
+var _sheet: ColonistSheet
 var _test_target := Vector2i(-1, -1)
 var _test_pawn: int = -1
 
@@ -91,7 +92,7 @@ func _start_server() -> void:
 	quit_after_ticks = int(args.get("quit-after-ticks", -1))
 	sim = Simulation.new(seed_value)
 	var t0 := Time.get_ticks_msec()
-	sim.new_game()
+	sim.new_game(Defs)
 	Log.info("sim", "Partida nueva con semilla %d: mapa %dx%d y %d colonos en %d ms" % [
 		seed_value, sim.map.width, sim.map.height, sim.pawns.size(), Time.get_ticks_msec() - t0])
 	sim.movement.pawn_arrived.connect(func(p: Pawn):
@@ -226,6 +227,14 @@ func _build_ui() -> void:
 		l.add_theme_constant_override("outline_size", 4)
 	_menu = VBoxContainer.new()
 	box.add_child(_menu)
+	_sheet = ColonistSheet.new()
+	_sheet.anchor_left = 1.0
+	_sheet.anchor_right = 1.0
+	_sheet.offset_left = -ColonistSheet.WIDTH - 12
+	_sheet.offset_top = 12
+	layer.add_child(_sheet)
+	view.selection_changed.connect(func(id: int):
+		_sheet.show_colonist(client.pawns.get(id, {}).get("bio", {})))
 	view.hovered_cell_changed.connect(func(c: Vector2i):
 		_hover_label.text = "%s %s" % [c, client.map.describe(c)] if client.map else "")
 

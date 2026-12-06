@@ -7,7 +7,6 @@ signal ticked(tick_count: int)
 
 const DEFAULT_MAP_SIZE := Vector2i(100, 100)
 const STARTING_PAWNS := 3
-const PLACEHOLDER_NAMES := ["Mara", "Tobías", "Lin", "Ezra", "Noa", "Iván", "Sol", "Bruno"]
 
 var world_seed: int
 var tick_count: int = 0
@@ -40,22 +39,22 @@ func rng(stream_name: String) -> RandomNumberGenerator:
 	return _rngs[stream_name]
 
 
-## Arma el mundo y los colonos iniciales.
-func new_game(size: Vector2i = DEFAULT_MAP_SIZE) -> void:
+## Arma el mundo y los colonos iniciales. `defs` es la base de definiciones
+## (el autoload Defs en el juego, una instancia propia en las pruebas).
+func new_game(defs, size: Vector2i = DEFAULT_MAP_SIZE) -> void:
 	map = WorldGen.generate(world_seed, size.x, size.y)
 	pathfinder.build(map)
-	var names := PLACEHOLDER_NAMES.duplicate()
-	var r := rng("pawn_names")
+	var gen := ColonistGen.new(defs, rng("colonists"))
 	for cell in find_spawn_cells(STARTING_PAWNS):
-		var n: String = names.pop_at(r.randi_range(0, names.size() - 1))
-		spawn_pawn(n, cell)
+		spawn_pawn(gen.generate(), cell)
 
 
-func spawn_pawn(pawn_name: String, cell: Vector2i) -> Pawn:
+func spawn_pawn(bio: Dictionary, cell: Vector2i) -> Pawn:
 	var p := Pawn.new()
 	p.id = _next_pawn_id
 	_next_pawn_id += 1
-	p.name = pawn_name
+	p.bio = bio
+	p.name = String(bio.get("first_name", "Colono %d" % p.id))
 	p.cell = cell
 	pawns[p.id] = p
 	return p
@@ -116,7 +115,7 @@ func snapshot() -> Dictionary:
 	for pawn: Pawn in pawns.values():
 		pawn_list.append(pawn.to_dict())
 	return {
-		"version": 2,
+		"version": 3,
 		"seed": world_seed,
 		"tick": tick_count,
 		"state": state.duplicate(true),

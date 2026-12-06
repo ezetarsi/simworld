@@ -1,10 +1,10 @@
 class_name Pawn
 extends RefCounted
-## Un colono. Por ahora solo posición y movimiento; el hito 2 suma pasado,
-## rasgos, personalidad y habilidades.
+## Un colono: quién es (bio, fija) y dónde está (posición, cambia seguido).
 
 var id: int
 var name: String
+var bio: Dictionary = {}  # ver ColonistGen.generate()
 var cell: Vector2i
 var path: Array[Vector2i] = []  # celdas que faltan, sin incluir la actual
 var progress: float = 0.0       # 0..1 hacia path[0]
@@ -20,13 +20,14 @@ func is_moving() -> bool:
 
 
 func to_dict() -> Dictionary:
-	return {"id": id, "name": name, "cell": cell, "path": Array(path), "progress": progress}
+	return {"id": id, "name": name, "bio": bio, "cell": cell, "path": Array(path), "progress": progress}
 
 
 static func from_dict(d: Dictionary) -> Pawn:
 	var p := Pawn.new()
 	p.id = int(d["id"])
 	p.name = String(d["name"])
+	p.bio = d.get("bio", {})
 	p.cell = d["cell"]
 	for c in d.get("path", []):
 		p.path.append(c)

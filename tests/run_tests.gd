@@ -18,6 +18,9 @@ func _initialize() -> void:
 	_test_pathfinding_and_movement()
 	_test_commands()
 	_test_snapshot_to_client()
+	_test_colonists()
+	if _defs_cache:
+		_defs_cache.free()
 	print("Pruebas: %d chequeos, %d fallas" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -117,8 +120,18 @@ func _test_worldgen() -> void:
 
 func _new_sim(seed_value: int = 99) -> Simulation:
 	var sim := Simulation.new(seed_value)
-	sim.new_game()
+	sim.new_game(_defs())
 	return sim
+
+
+var _defs_cache: Node
+
+
+func _defs() -> Node:
+	if _defs_cache == null:
+		_defs_cache = DefsDb.new()
+		_defs_cache.load_all()
+	return _defs_cache
 
 
 func _test_pathfinding_and_movement() -> void:
@@ -197,3 +210,72 @@ func _test_snapshot_to_client() -> void:
 	check(client.pawns[2]["cell"] == pawn.cell and client.pawns[2]["next"] == pawn.next_cell(), "el cliente sigue la posición del colono")
 	var full := sim.collect_pawn_changes(true)
 	check(full.size() == sim.pawns.size(), "la sincronización completa incluye a todos")
+
+
+func _test_colonists() -> void:
+	var defs := _defs()
+	check(defs.count("traits") >= 15, "hay al menos 15 rasgos")
+	check(defs.count("skills") == 6, "hay 6 habilidades")
+	for id in defs.all("backstories"):
+		var b: Dictionary = defs.get_def("backstories", id)
+		check(b.get("slot") in ["childhood", "adulthood"], "pasado '%s' tiene slot válido" % id)
+		for sk in b.get("skills", {}):
+			check(defs.all("skills").has(sk), "pasado '%s' usa habilidad existente '%s'" % [id, sk])
+		for sk in b.get("disables", []):
+			check(defs.all("skills").has(sk), "pasado '%s' bloquea habilidad existente '%s'" % [id, sk])
+
+	var gen_a := ColonistGen.new(defs, SimRng.derive(1, "colonists"))
+	var gen_b := ColonistGen.new(defs, SimRng.derive(1, "colonists"))
+	var colonists: Array = []
+	var same := true
+	for i in 20:
+		var a := gen_a.generate()
+		same = same and a == gen_b.generate()
+		colonists.append(a)
+	check(same, "misma semilla genera los mismos 20 colonos")
+
+	var names := {}
+	var signatures := {}
+	var trait_counts := {}
+	var bad_traits := 0
+	var bad_disabled := 0
+	var no_passion := 0
+	for c in colonists:
+		names[c["first_name"]] = true
+		signatures[str([c["childhood"], c["adulthood"], c["traits"]])] = true
+		trait_counts[c["traits"].size()] = true
+		check(c["age"] >= 18 and c["age"] <= 65, "edad razonable (%d)" % c["age"])
+		for t in c["traits"]:
+			for other in c["traits"]:
+				if other in defs.get_def("traits", t).get("excludes", []):
+					bad_traits += 1
+		var passions := 0
+		for sk in c["skills"]:
+			var info: Dictionary = c["skills"][sk]
+			check(info["level"] >= 0 and info["level"] <= ColonistGen.MAX_SKILL, "nivel de habilidad en rango")
+			if sk in c["disabled"] and (info["level"] != 0 or info["passion"] != 0):
+				bad_disabled += 1
+			if info["passion"] > 0:
+				passions += 1
+		if passions == 0:
+			no_passion += 1
+		for axis in ColonistGen.PERSONALITY_AXES:
+			check(absf(c["personality"][axis]) <= 1.0, "personalidad en rango")
+	check(names.size() == 20, "20 colonos con 20 nombres distintos (%d)" % names.size())
+	check(signatures.size() >= 18, "los colonos se leen distintos (%d combinaciones de 20)" % signatures.size())
+	check(trait_counts.size() >= 3, "varía la cantidad de rasgos")
+	check(bad_traits == 0, "ningún colono tiene rasgos incompatibles")
+	check(bad_disabled == 0, "los trabajos bloqueados quedan en 0 y sin pasión")
+	check(no_passion == 0, "todos tienen al menos una pasión")
+
+	var other := ColonistGen.new(defs, SimRng.derive(2, "colonists")).generate()
+	check(other != colonists[0], "otra semilla, otro colono")
+	check(ColonistGen.personality_label("sociable", 0.8) == "Muy sociable", "etiqueta de personalidad")
+	check(ColonistGen.personality_label("paciente", -0.3) == "Algo impaciente", "etiqueta negativa")
+
+	var sim := _new_sim(11)
+	var p: Pawn = sim.pawns[1]
+	check(p.bio.has("skills") and p.name == p.bio["first_name"], "los colonos de la partida tienen bio")
+	var client := ClientState.new()
+	client.apply_snapshot(sim.snapshot())
+	check(client.pawns[1]["bio"] == p.bio, "el cliente recibe la bio completa")

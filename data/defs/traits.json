@@ -1,12 +1,17 @@
 [
-  {"id": "optimista", "name": "Optimista", "mood": 5, "excludes": ["pesimista"]},
-  {"id": "pesimista", "name": "Pesimista", "mood": -5, "excludes": ["optimista"]},
-  {"id": "valiente", "name": "Valiente", "flee_threshold": -0.3, "excludes": ["cobarde"]},
-  {"id": "cobarde", "name": "Cobarde", "flee_threshold": 0.3, "excludes": ["valiente"]},
-  {"id": "insomne", "name": "Insomne", "rest_rate": 0.8},
-  {"id": "gloton", "name": "Glotón", "hunger_rate": 1.4},
-  {"id": "mano_firme", "name": "Mano firme", "skill_bonus": {"medicina": 2, "artesania": 2}},
-  {"id": "sensible_al_dolor", "name": "Sensible al dolor", "pain_factor": 1.5, "excludes": ["duro"]},
-  {"id": "duro", "name": "Duro", "pain_factor": 0.6, "excludes": ["sensible_al_dolor"]},
-  {"id": "rencoroso", "name": "Rencoroso", "opinion_decay": 0.5}
+  {"id": "optimista", "name": "Optimista", "desc": "Ve el lado bueno de casi todo.", "mood": 5, "excludes": ["pesimista"]},
+  {"id": "pesimista", "name": "Pesimista", "desc": "Espera lo peor, y a veces tiene razón.", "mood": -5, "excludes": ["optimista"]},
+  {"id": "valiente", "name": "Valiente", "desc": "Tarda mucho en huir de una pelea.", "flee_threshold": -0.3, "excludes": ["cobarde"]},
+  {"id": "cobarde", "name": "Cobarde", "desc": "Huye apenas las cosas se ponen feas.", "flee_threshold": 0.3, "excludes": ["valiente"]},
+  {"id": "insomne", "name": "Insomne", "desc": "Necesita dormir menos que el resto.", "rest_rate": 0.8},
+  {"id": "gloton", "name": "Glotón", "desc": "Le da hambre más seguido.", "hunger_rate": 1.4},
+  {"id": "mano_firme", "name": "Mano firme", "desc": "Precisión con el bisturí y con el arco.", "skill_bonus": {"medicina": 2, "combate": 1}},
+  {"id": "sensible_al_dolor", "name": "Sensible al dolor", "desc": "Cada herida le duele el doble.", "pain_factor": 1.5, "excludes": ["duro"]},
+  {"id": "duro", "name": "Duro", "desc": "Aguanta el dolor sin quejarse.", "pain_factor": 0.6, "excludes": ["sensible_al_dolor"]},
+  {"id": "rencoroso", "name": "Rencoroso", "desc": "No olvida una ofensa.", "opinion_decay": 0.5},
+  {"id": "trabajador", "name": "Trabajador", "desc": "Trabaja más rápido y descansa menos.", "work_speed": 1.2, "excludes": ["perezoso"]},
+  {"id": "perezoso", "name": "Perezoso", "desc": "Cualquier excusa es buena para un descanso.", "work_speed": 0.8, "excludes": ["trabajador"]},
+  {"id": "nocturno", "name": "Nocturno", "desc": "Rinde mejor de noche y la luz fuerte lo molesta."},
+  {"id": "friolento", "name": "Friolento", "desc": "Sufre el frío antes que nadie.", "cold_tolerance": -8, "excludes": ["curtido_al_frio"]},
+  {"id": "curtido_al_frio", "name": "Curtido al frío", "desc": "Se crió entre heladas.", "cold_tolerance": 10, "excludes": ["friolento"]}
 ]

@@ -1,0 +1,18 @@
+[
+  {"id": "hijo_de_bodega", "slot": "childhood", "title": "Criado en la bodega de carga", "desc": "{name} creció entre contenedores en las cubiertas bajas de la nave, arreglando lo que otros tiraban.", "skills": {"construccion": 3, "mineria": 1}},
+  {"id": "aprendiz_de_cocina", "slot": "childhood", "title": "Aprendiz del comedor", "desc": "De chico, {name} pelaba raciones en el comedor común y aprendió a estirar cualquier comida.", "skills": {"cocina": 4}},
+  {"id": "hidroponia", "slot": "childhood", "title": "Chico de los invernaderos", "desc": "{name} pasó la infancia entre bandejas hidropónicas, oliendo tierra artificial.", "skills": {"cultivo": 4}},
+  {"id": "pandillero_de_cubierta", "slot": "childhood", "title": "Pandilla de cubierta", "desc": "En los pasillos de mantenimiento, {name} aprendió a pegar primero.", "skills": {"combate": 3}, "disables": ["medicina"]},
+  {"id": "hijo_de_medicos", "slot": "childhood", "title": "Hijo de la enfermería", "desc": "Los padres de {name} atendían la enfermería de a bordo; se crió entre vendas y quejidos.", "skills": {"medicina": 3, "cocina": 1}},
+  {"id": "nacido_en_crio", "slot": "childhood", "title": "Despertado de criogenia", "desc": "{name} pasó la infancia dormido en una cápsula y despertó adolescente, sin saber casi nada.", "skills": {}},
+  {"id": "minero_de_asteroides", "slot": "childhood", "title": "Chico de las perforadoras", "desc": "Antes del viaje, {name} trabajó de chico en una mina de asteroides.", "skills": {"mineria": 4, "construccion": 1}, "disables": ["cocina"]},
+  {"id": "mimado", "slot": "childhood", "title": "Heredero de pasaje", "desc": "La familia de {name} pagó un pasaje de primera. Nunca tuvo que hacer nada con las manos.", "skills": {"medicina": 1}, "disables": ["mineria"]},
+  {"id": "ingeniero_de_casco", "slot": "adulthood", "title": "Técnico de casco", "desc": "{name} reparaba microgrietas del casco en caminatas espaciales de doce horas.", "skills": {"construccion": 6, "mineria": 2}},
+  {"id": "cocinero_de_rancho", "slot": "adulthood", "title": "Jefe de rancho", "desc": "{name} alimentaba a trescientas personas por turno con lo que hubiera en la despensa.", "skills": {"cocina": 6, "cultivo": 2}},
+  {"id": "agronoma", "slot": "adulthood", "title": "Agrónomo de terraformación", "desc": "{name} estaba a cargo de las semillas para el planeta destino. Quedaron pocas.", "skills": {"cultivo": 7}},
+  {"id": "guardia_de_seguridad", "slot": "adulthood", "title": "Guardia de a bordo", "desc": "{name} mantenía el orden en las cubiertas de pasajeros, a veces con algo más que palabras.", "skills": {"combate": 6, "medicina": 1}},
+  {"id": "medico_de_guardia", "slot": "adulthood", "title": "Médico de guardia", "desc": "{name} cubría los turnos de noche de la enfermería, solo y con pocos insumos.", "skills": {"medicina": 7}, "disables": ["combate"]},
+  {"id": "contrabandista", "slot": "adulthood", "title": "Contrabandista de cubierta baja", "desc": "{name} movía mercadería prohibida entre cubiertas. Sabe pelear y sabe esconderse.", "skills": {"combate": 4, "construccion": 2}},
+  {"id": "geologo", "slot": "adulthood", "title": "Geólogo de prospección", "desc": "{name} iba a estudiar el suelo del planeta. Ahora tiene que vivir de él.", "skills": {"mineria": 6, "cultivo": 1}},
+  {"id": "artista_de_holo", "slot": "adulthood", "title": "Artista de hologramas", "desc": "{name} entretenía al pasaje con espectáculos de luz. En el suelo sirve de poco.", "skills": {"cocina": 1}, "disables": ["mineria", "construccion"]}
+]
