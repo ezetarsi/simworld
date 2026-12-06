@@ -21,6 +21,8 @@ func _initialize() -> void:
 	_test_colonists()
 	_test_jobs()
 	_test_jobs_replicate_and_determinism()
+	_test_needs()
+	_test_survive_five_days()
 	if _defs_cache:
 		_defs_cache.free()
 	print("Pruebas: %d chequeos, %d fallas" % [_checks, _failures])
@@ -342,8 +344,9 @@ func _setup_work_scenario(sim: Simulation) -> Dictionary:
 
 func _test_jobs() -> void:
 	var sim := _new_sim(77)
+	sim.needs.enabled = false  # acá probamos solo el trabajo
 	var defs := _defs()
-	check(defs.count("work_types") == 5, "hay 5 tipos de trabajo")
+	check(defs.count("work_types") == 6, "hay 6 tipos de trabajo")
 	for p: Pawn in sim.pawns.values():
 		for w in p.priorities:
 			var skill: String = defs.get_def("work_types", w).get("skill", "")
@@ -419,6 +422,7 @@ func _carried(sim: Simulation, def_id: String) -> int:
 func _test_jobs_replicate_and_determinism() -> void:
 	var a := _new_sim(31)
 	var b := _new_sim(31)
+	# Con necesidades activas: comer y dormir también tienen que ser deterministas.
 	var client := ClientState.new()
 	client.apply_snapshot(a.snapshot())
 	a.collect_world_changes()
@@ -436,3 +440,103 @@ func _test_jobs_replicate_and_determinism() -> void:
 	check(same_pawns, "misma semilla y mismas órdenes: mismos colonos")
 	check(client.layers.serialize() == a.layers.serialize(), "el cliente tiene el mismo mundo que el servidor")
 	check(client.map.features == a.map.features and client.map.blocked == a.map.blocked, "el cliente ve los árboles talados y las paredes")
+
+
+func _test_needs() -> void:
+	check(NeedsSystem.outdoor_temp(3 * 60) < NeedsSystem.outdoor_temp(15 * 60), "de noche hace más frío que de día")
+	check(absf(NeedsSystem.outdoor_temp(15 * 60) - 22.0) < 0.01, "máxima de 22 °C a las 15:00")
+
+	var sim := _new_sim(55)
+	var pawn: Pawn = sim.pawns[1]
+	var f0: float = pawn.needs["food"]
+	var r0: float = pawn.needs["rest"]
+	for i in 100:
+		sim.step()
+	check(pawn.needs["food"] < f0 and pawn.needs["rest"] < r0, "comida y descanso bajan con el tiempo")
+
+	# Hambriento, con bayas a mano: va y come.
+	JobSystem.place_item_near(sim, pawn.cell + Vector2i(2, 0), "bayas", 20)
+	sim.collect_world_changes()
+	pawn.needs["food"] = 0.2
+	var ate := _run(sim, 300, func(): return pawn.needs["food"] > 0.8)
+	check(ate != -1, "un colono con hambre come bayas (comida %.2f)" % pawn.needs["food"])
+	check(pawn.memories.any(func(m): return m["id"] == "comio_crudo"), "recuerda que comió crudo")
+
+	# Cansado y sin cama: duerme en el piso y se levanta descansado.
+	for p: Pawn in sim.pawns.values():
+		p.needs["food"] = 1.0
+	pawn.needs["rest"] = 0.1
+	var slept := _run(sim, 200, func(): return pawn.sleeping)
+	check(slept != -1, "un colono cansado se duerme")
+	var woke := _run(sim, 2000, func(): return not pawn.sleeping)
+	check(woke != -1 and pawn.needs["rest"] > 0.85, "se despierta descansado (%.2f)" % pawn.needs["rest"])
+	check(pawn.memories.any(func(m): return m["id"] == "durmio_en_piso"), "recuerda que durmió en el piso")
+
+	# Con fogata y bayas: cocina comida; con cama: duerme en ella.
+	var sim2 := _new_sim(56)
+	var cook: Pawn = sim2.pawns[1]
+	var spot := _free_rect(sim2, cook.cell, Vector2i(3, 1))
+	sim2.layers.set_building(spot.position, {"def": "fogata", "built": true, "progress": 1.0, "delivered": {}})
+	sim2.layers.set_building(spot.position + Vector2i(2, 0), {"def": "cama", "built": true, "progress": 1.0, "delivered": {}})
+	JobSystem.place_item_near(sim2, cook.cell + Vector2i(0, 2), "bayas", 30)
+	var meals := _run(sim2, 3000, func(): return sim2.jobs.count_meals(sim2) >= 3)
+	check(meals != -1, "con 30 bayas y una fogata se cocinan 3 comidas (%d)" % sim2.jobs.count_meals(sim2))
+	check(sim2.layers.count_items("bayas") + _carried(sim2, "bayas") == 0, "se usaron las bayas")
+	for p: Pawn in sim2.pawns.values():
+		p.needs["food"] = 0.25
+	_run(sim2, 400, func(): return sim2.pawns.values().all(func(p): return p.needs["food"] > 0.5))
+	var hot := 0
+	for p: Pawn in sim2.pawns.values():
+		if p.memories.any(func(m): return m["id"] == "comio_caliente"):
+			hot += 1
+	check(hot == 3, "los 3 comen comida caliente (%d)" % hot)
+	var sleeper: Pawn = sim2.pawns[2]
+	sleeper.needs["rest"] = 0.1
+	_run(sim2, 400, func(): return sleeper.sleeping)
+	check(sleeper.sleeping and sleeper.cell == spot.position + Vector2i(2, 0), "un colono cansado duerme en la cama libre")
+	check(sleeper.bed == spot.position + Vector2i(2, 0), "la cama queda asignada")
+
+	# Ánimo: el frío baja, el fuego ayuda, los rasgos pesan.
+	var sim3 := _new_sim(57)
+	var p3: Pawn = sim3.pawns[1]
+	sim3.state["temp_outdoor"] = 2.0
+	sim3.needs.update_mood(sim3, p3)
+	var cold_mood := p3.mood
+	var cold_thoughts := p3.thoughts.map(func(t): return t[0])
+	check("frio" in cold_thoughts or "mucho_frio" in cold_thoughts or "curtido_al_frio" in p3.bio["traits"], "a 2 °C pasa frío")
+	var fire_cell := _free_rect(sim3, p3.cell, Vector2i(1, 1)).position
+	sim3.layers.set_building(fire_cell, {"def": "fogata", "built": true, "progress": 1.0, "delivered": {}})
+	sim3.needs._fires = [fire_cell]
+	p3.cell = fire_cell + Vector2i(1, 0)
+	sim3.needs.update_mood(sim3, p3)
+	check(p3.temp > 10.0, "al lado de la fogata hace más calor (%.1f °C)" % p3.temp)
+	check(p3.mood > cold_mood, "junto al fuego está de mejor ánimo")
+	p3.bio["traits"] = ["optimista"]
+	sim3.needs.update_mood(sim3, p3)
+	var m_opt := p3.mood
+	p3.bio["traits"] = ["pesimista"]
+	sim3.needs.update_mood(sim3, p3)
+	check(m_opt - p3.mood > 0.09, "un optimista está de mejor ánimo que un pesimista")
+
+
+## Criterio del hito 4: con comida a mano, la colonia sobrevive 5 días sola.
+func _test_survive_five_days() -> void:
+	var sim := _new_sim(42)
+	var home: Vector2i = sim.pawns[1].cell
+	for cmd in [SimCommands.designate("harvest", Rect2i(home - Vector2i(25, 25), Vector2i(50, 50))),
+			SimCommands.stockpile(Rect2i(home + Vector2i(-6, 2), Vector2i(4, 4)), true),
+			SimCommands.designate("cut", Rect2i(home - Vector2i(6, 6), Vector2i(12, 12))),
+			SimCommands.place_building("fogata", [home + Vector2i(3, 3)]),
+			SimCommands.place_building("cama", [home + Vector2i(5, 3), home + Vector2i(6, 3), home + Vector2i(7, 3)])]:
+		sim.queue_command(cmd, 1)
+	var starving_ticks := 0
+	for i in 1440 * 5:
+		sim.step()
+		for p: Pawn in sim.pawns.values():
+			if p.needs["food"] <= 0.0:
+				starving_ticks += 1
+	var fed := sim.pawns.values().all(func(p): return p.needs["food"] > 0.2)
+	check(starving_ticks < 200, "casi nunca pasan hambre extrema en 5 días (%d ticks-colono)" % starving_ticks)
+	check(fed, "a los 5 días todos están alimentados")
+	check(sim.pawns.values().all(func(p): return p.mood > 0.3), "a los 5 días nadie está deprimido")
+	check(sim.pawns.values().any(func(p): return p.bed != Vector2i(-1, -1)), "usan las camas")

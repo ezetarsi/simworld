@@ -27,14 +27,25 @@ func _ready() -> void:
 	hide()
 
 
-func show_colonist(bio: Dictionary) -> void:
+func show_colonist(pawn: Dictionary) -> void:
 	for c in _box.get_children():
 		c.queue_free()
+	var bio: Dictionary = pawn.get("bio", {})
 	if bio.is_empty():
 		hide()
 		return
 	_title(ColonistGen.full_name(bio), 20)
-	_text("%d años" % bio["age"], true)
+	_text("%d años · %s · %.0f °C" % [bio["age"], pawn.get("job", ""), pawn.get("temp", 0.0)], true)
+
+	_section("Estado")
+	var needs: Dictionary = pawn.get("needs", {})
+	_bar_row("Comida", needs.get("food", 0.0), Color("e0a458"))
+	_bar_row("Descanso", needs.get("rest", 0.0), Color("7fb7be"))
+	_bar_row("Ánimo", pawn.get("mood", 0.5), _mood_color(pawn.get("mood", 0.5)))
+	for t in pawn.get("thoughts", []):
+		var label: String = Defs.get_def("thoughts", t[0]).get("label", t[0])
+		var v: int = t[1]
+		_text("%s%d  %s" % ["+" if v > 0 else "", v, label], false, Color("8fd16a") if v > 0 else Color("e57373"))
 
 	_section("Historia")
 	for slot in ["childhood", "adulthood"]:
@@ -65,6 +76,41 @@ func show_colonist(bio: Dictionary) -> void:
 	for sk in bio["skills"]:
 		_skill_row(sk, bio["skills"][sk], sk in bio["disabled"])
 	show()
+
+
+func _mood_color(m: float) -> Color:
+	if m < 0.25:
+		return Color("e57373")
+	if m < 0.45:
+		return Color("e8c25a")
+	return Color("8fd16a")
+
+
+func _bar_row(label: String, value: float, color: Color) -> void:
+	var row := HBoxContainer.new()
+	var l := Label.new()
+	l.text = label
+	l.custom_minimum_size = Vector2(100, 0)
+	l.add_theme_font_size_override("font_size", 13)
+	row.add_child(l)
+	var bar := ProgressBar.new()
+	bar.max_value = 1.0
+	bar.value = value
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(160, 12)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = color
+	bar.add_theme_stylebox_override("fill", fill)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(1, 1, 1, 0.08)
+	bar.add_theme_stylebox_override("background", bg)
+	row.add_child(bar)
+	var v := Label.new()
+	v.text = "  %d%%" % roundi(value * 100)
+	v.add_theme_font_size_override("font_size", 12)
+	row.add_child(v)
+	_box.add_child(row)
 
 
 func _title(text: String, size: int) -> void:

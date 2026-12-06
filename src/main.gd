@@ -11,6 +11,8 @@ extends Node
 ##   --show-work             abre la grilla de prioridades al arrancar
 ##   --test-work             el cliente arma órdenes de talar, un almacén y una pared, y espera que se construya
 ##   --speed=1..3            velocidad inicial del servidor
+##   --start-hour=H          hora del día al empezar (por defecto 6)
+##   --demo                  (anfitrión o servidor) arma una colonia de ejemplo: recolectar, talar, almacén, fogata y camas
 
 const LOG_EVERY_TICKS := 100  # 5 segundos a x1
 const SYNC_EVERY_TICKS := 2   # 10 veces por segundo a x1
@@ -99,6 +101,8 @@ func _start_server() -> void:
 	var seed_value := int(args.get("seed", Time.get_unix_time_from_system()))
 	quit_after_ticks = int(args.get("quit-after-ticks", -1))
 	sim = Simulation.new(seed_value)
+	if args.has("start-hour"):
+		sim.start_minute = clampi(int(args["start-hour"]), 0, 23) * 60
 	var t0 := Time.get_ticks_msec()
 	sim.new_game(Defs)
 	Log.info("sim", "Partida nueva con semilla %d: mapa %dx%d y %d colonos en %d ms" % [
@@ -110,6 +114,15 @@ func _start_server() -> void:
 	sim.jobs.job_done.connect(func(p: Pawn, job: Dictionary):
 		var where: Vector2i = job.get("target", job.get("dest", p.cell))
 		Log.info("trabajo", "%s terminó: %s en %s" % [p.name, JobSystem.label(job), where]))
+	if args.has("demo"):
+		var home: Vector2i = sim.pawns[1].cell
+		for cmd in [SimCommands.designate("harvest", Rect2i(home - Vector2i(20, 20), Vector2i(40, 40))),
+				SimCommands.stockpile(Rect2i(home + Vector2i(-6, 2), Vector2i(4, 4)), true),
+				SimCommands.designate("cut", Rect2i(home - Vector2i(5, 5), Vector2i(10, 10))),
+				SimCommands.place_building("fogata", [home + Vector2i(3, 3)]),
+				SimCommands.place_building("cama", [home + Vector2i(5, 3), home + Vector2i(6, 3), home + Vector2i(7, 3)])]:
+			sim.queue_command(cmd, 1)
+		Log.info("main", "Colonia de ejemplo armada")
 	var err := Net.host(int(args.get("port", Net.DEFAULT_PORT)))
 	if err != OK and DisplayServer.get_name() == "headless":
 		get_tree().quit(1)
@@ -318,7 +331,14 @@ func _build_ui() -> void:
 	_work_panel.position = Vector2(16, 140)
 	layer.add_child(_work_panel)
 	view.selection_changed.connect(func(id: int):
-		_sheet.show_colonist(client.pawns.get(id, {}).get("bio", {})))
+		_sheet.show_colonist(client.pawns.get(id, {})))
+	var refresh := Timer.new()
+	refresh.wait_time = 0.5
+	refresh.autostart = true
+	refresh.timeout.connect(func():
+		if view.selected_id != -1 and _sheet.visible:
+			_sheet.show_colonist(client.pawns.get(view.selected_id, {})))
+	add_child(refresh)
 	view.hovered_cell_changed.connect(func(c: Vector2i):
 		_hover_label.text = "%s %s" % [c, client.map.describe(c)] if client.map else "")
 
@@ -386,4 +406,4 @@ func _on_status_changed(text: String) -> void:
 
 func _show_time(state: Dictionary) -> void:
 	if _time_label:
-		_time_label.text = TimeOfDaySystem.format_time(state)
+		_time_label.text = "%s · Afuera %.0f °C" % [TimeOfDaySystem.format_time(state), state.get("temp_outdoor", 0.0)]

@@ -12,7 +12,7 @@ func _init() -> void:
 
 
 func tick(sim: Simulation) -> void:
-	var total := START_MINUTE + sim.tick_count
+	var total: int = sim.start_minute + sim.tick_count
 	sim.state["day"] = total / MINUTES_PER_DAY + 1
 	sim.state["minute_of_day"] = total % MINUTES_PER_DAY
 

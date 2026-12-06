@@ -49,6 +49,8 @@ Barra de herramientas (abajo): Talar, Minar, Recolectar, Cancelar, Almacén, Qui
 - `--speed=1..3` (servidor o anfitrión): velocidad inicial.
 - `--screenshot=ruta.png` y `--screenshot-after=N`: guarda una captura (por defecto a los 3 segundos).
 - `--show-work`: abre la grilla de prioridades al arrancar.
+- `--start-hour=H`: hora del día al empezar (por defecto 6).
+- `--demo` (anfitrión o servidor): arma una colonia de ejemplo con recolección, tala, almacén, fogata y camas.
 
 Los logs quedan en la consola y en `user://logs/godot.log`
 (en Windows: `%APPDATA%\Godot\app_userdata\Simworld\logs`).

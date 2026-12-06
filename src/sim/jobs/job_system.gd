@@ -18,7 +18,15 @@ const PROGRESS_SYNC_EVERY := 20
 const KIND_BY_WORK := {"talar": "cut", "minar": "mine", "recolectar": "harvest"}
 const WORK_TICKS := {"cut": 120, "mine": 200, "harvest": 60}
 const YIELDS := {"cut": ["madera", 25], "mine": ["piedra", 12], "harvest": ["bayas", 10]}
-const SKILL_BY_KIND := {"cut": "cultivo", "mine": "mineria", "harvest": "cultivo", "build": "construccion"}
+const SKILL_BY_KIND := {"cut": "cultivo", "mine": "mineria", "harvest": "cultivo", "build": "construccion", "cook": "cocina"}
+const MEAL_TARGET := 6      # comidas que la colonia trata de tener listas
+const MEAL_INGREDIENTS := 10  # bayas por comida
+const COOK_TICKS := 80
+const EAT_TICKS := 30
+const HUNGRY := 0.3
+const TIRED := 0.25
+const EMERGENCY_FOOD := 0.12
+const EMERGENCY_REST := 0.05
 const LABELS := {"cut": "Talando", "mine": "Minando", "harvest": "Recolectando", "build": "Construyendo"}
 const NEIGHBORS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 	Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]
@@ -36,6 +44,10 @@ static func label(job: Dictionary, forced: bool = false) -> String:
 		return "Yendo por orden"
 	if job.is_empty():
 		return "Libre"
+	match job["type"]:
+		"eat": return "Comiendo" if job["stage"] == "eat" else "Yendo a comer"
+		"sleep": return "Durmiendo" if job["stage"] == "sleep" else "Yendo a dormir"
+		"cook": return "Cocinando" if job["stage"] == "cook" else "Juntando para cocinar"
 	if job["type"] == "haul":
 		return "Llevando materiales" if job["dest_kind"] == "blueprint" else "Acarreando"
 	return LABELS.get(job["kind"], "Trabajando")
@@ -60,6 +72,9 @@ func tick(sim: Simulation) -> void:
 			if (sim.tick_count + pawn.id) % THINK_EVERY == 0:
 				_find_job(sim, pawn)
 			continue
+		if sim.needs.enabled and not pawn.job["type"] in ["eat", "sleep"] \
+				and (sim.tick_count + pawn.id) % THINK_EVERY == 0 and _emergency(sim, pawn):
+			continue
 		_run_job(sim, pawn)
 
 
@@ -75,10 +90,46 @@ func _work_order(sim: Simulation, pawn: Pawn) -> Array:
 	return works.map(func(x): return x[2])
 
 
+## Necesidad urgente: deja lo que está haciendo para comer o dormir.
+## Si no hay nada para comer, sigue trabajando (quizás justo está juntando comida).
+func _emergency(sim: Simulation, pawn: Pawn) -> bool:
+	var job := {}
+	if pawn.needs["food"] < EMERGENCY_FOOD:
+		job = _find_eat_job(sim, pawn)
+	if job.is_empty() and pawn.needs["rest"] < EMERGENCY_REST:
+		job = _find_sleep_job(sim, pawn)
+	if job.is_empty():
+		return false
+	_abort(sim, pawn)
+	_assign(sim, pawn, job)
+	return true
+
+
+static func is_night(sim: Simulation) -> bool:
+	var m: int = sim.state.get("minute_of_day", 720)
+	return m >= 22 * 60 or m < 6 * 60
+
+
 func _find_job(sim: Simulation, pawn: Pawn) -> void:
-	for work in _work_order(sim, pawn):
+	if sim.needs.enabled:
+		var need_job := {}
+		if pawn.needs["food"] < HUNGRY:
+			need_job = _find_eat_job(sim, pawn)
+		if need_job.is_empty() and (pawn.needs["rest"] < TIRED or (is_night(sim) and pawn.needs["rest"] < 0.7)):
+			need_job = _find_sleep_job(sim, pawn)
+		if not need_job.is_empty():
+			_assign(sim, pawn, need_job)
+			return
+	var order := _work_order(sim, pawn)
+	if sim.needs.enabled and pawn.needs["food"] < HUNGRY and "recolectar" in order:
+		# Con hambre y sin comida a mano, primero junta comida.
+		order.erase("recolectar")
+		order.push_front("recolectar")
+	for work in order:
 		var job := {}
 		match work:
+			"cocinar":
+				job = _find_cook_job(sim, pawn)
 			"talar", "minar", "recolectar":
 				job = _find_designation_job(sim, pawn, work)
 			"construir":
@@ -209,15 +260,181 @@ func _stockpile_cell_for(sim: Simulation, def_id: String, near: Vector2i) -> Vec
 	return Vector2i(-1, -1)
 
 
+# --- Necesidades y cocina ---
+
+func _food_cells(sim: Simulation, raw: bool) -> Array:
+	var out := []
+	for c in sim.layers.items:
+		if reserved_items.has(c):
+			continue
+		var d: Dictionary = sim.defs.get_def("items", sim.layers.items[c]["def"])
+		if float(d.get("nutrition", 0.0)) > 0.0 and bool(d.get("raw", false)) == raw:
+			out.append(c)
+	return out
+
+
+func _find_eat_job(sim: Simulation, pawn: Pawn) -> Dictionary:
+	for raw in [false, true]:  # primero comida cocinada
+		for c in _nearest(_food_cells(sim, raw), pawn.cell):
+			var go := _path_to(sim, pawn, c)
+			if not go.is_empty():
+				return {"type": "eat", "from": c, "def": sim.layers.items[c]["def"], "stand": c, "path": go[1]}
+	return {}
+
+
+func _owner_of_bed(sim: Simulation, c: Vector2i) -> int:
+	for p: Pawn in sim.pawns.values():
+		if p.bed == c:
+			return p.id
+	return -1
+
+
+func _find_sleep_job(sim: Simulation, pawn: Pawn) -> Dictionary:
+	var bed := pawn.bed
+	var b: Dictionary = sim.layers.buildings.get(bed, {})
+	if b.is_empty() or b["def"] != "cama" or not b["built"]:
+		bed = Vector2i(-1, -1)
+		var free := []
+		for c in sim.layers.buildings:
+			var cb: Dictionary = sim.layers.buildings[c]
+			if cb["def"] == "cama" and cb["built"] and _owner_of_bed(sim, c) == -1:
+				free.append(c)
+		for c in _nearest(free, pawn.cell):
+			if not _path_to(sim, pawn, c).is_empty():
+				bed = c
+				break
+		pawn.bed = bed
+	if bed != Vector2i(-1, -1):
+		var go := _path_to(sim, pawn, bed)
+		if not go.is_empty():
+			return {"type": "sleep", "stand": bed, "bed": bed, "path": go[1]}
+	return {"type": "sleep", "stand": pawn.cell, "bed": Vector2i(-1, -1), "path": [pawn.cell]}
+
+
+func count_meals(sim: Simulation) -> int:
+	var n := sim.layers.count_items("comida")
+	for p: Pawn in sim.pawns.values():
+		if p.carry.get("def", "") == "comida":
+			n += int(p.carry["count"])
+	return n
+
+
+func _find_cook_job(sim: Simulation, pawn: Pawn) -> Dictionary:
+	if count_meals(sim) >= MEAL_TARGET:
+		return {}
+	var fires := []
+	for c in sim.layers.buildings:
+		var b: Dictionary = sim.layers.buildings[c]
+		if b["def"] == "fogata" and b["built"] and not reserved_targets.has(c):
+			fires.append(c)
+	if fires.is_empty():
+		return {}
+	var stacks := []
+	for c in sim.layers.items:
+		var it: Dictionary = sim.layers.items[c]
+		if it["def"] == "bayas" and int(it["count"]) >= MEAL_INGREDIENTS and not reserved_items.has(c):
+			stacks.append(c)
+	for c in _nearest(stacks, pawn.cell):
+		var go := _path_to(sim, pawn, c)
+		if go.is_empty():
+			continue
+		var fire: Vector2i = _nearest(fires, c)[0]
+		return {"type": "cook", "work": "cocinar", "from": c, "def": "bayas", "amount": MEAL_INGREDIENTS,
+			"dest": fire, "stand": c, "path": go[1], "left": float(COOK_TICKS)}
+	return {}
+
+
+func _do_eat(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
+	if job["stage"] == "to_item":
+		job["stage"] = "eat"
+		job["left"] = EAT_TICKS
+		pawn.dirty = true
+		return
+	job["left"] -= 1
+	if job["left"] > 0:
+		return
+	var c: Vector2i = job["from"]
+	var it := sim.layers.item_at(c)
+	if it.is_empty() or it["def"] != job["def"]:
+		_abort(sim, pawn)
+		return
+	var d: Dictionary = sim.defs.get_def("items", it["def"])
+	var n := float(d.get("nutrition", 0.1))
+	var units := 1
+	if d.get("raw", false):
+		units = mini(int(it["count"]), ceili((1.0 - pawn.needs["food"]) / n))
+		sim.needs.add_memory(sim, pawn, "comio_crudo")
+	else:
+		sim.needs.add_memory(sim, pawn, "comio_caliente")
+	pawn.needs["food"] = minf(1.0, pawn.needs["food"] + units * n)
+	sim.layers.set_item(c, {"def": it["def"], "count": int(it["count"]) - units})
+	_finish(sim, pawn)
+
+
+func _do_sleep(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
+	if job["stage"] == "goto":
+		job["stage"] = "sleep"
+		pawn.sleeping = true
+		pawn.dirty = true
+		return
+	var rested: bool = pawn.needs["rest"] >= 0.99
+	if rested or (not is_night(sim) and pawn.needs["rest"] >= 0.9):
+		sim.needs.add_memory(sim, pawn, "durmio_en_cama" if job["bed"] != Vector2i(-1, -1) else "durmio_en_piso")
+		pawn.sleeping = false
+		_finish(sim, pawn)
+
+
+func _do_cook(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
+	match job["stage"]:
+		"to_item":
+			var from: Vector2i = job["from"]
+			var it := sim.layers.item_at(from)
+			reserved_items.erase(from)
+			if it.is_empty() or it["def"] != "bayas" or int(it["count"]) < MEAL_INGREDIENTS:
+				_abort(sim, pawn)
+				return
+			pawn.carry = {"def": "bayas", "count": MEAL_INGREDIENTS}
+			sim.layers.set_item(from, {"def": "bayas", "count": int(it["count"]) - MEAL_INGREDIENTS})
+			var go := _stand_next_to(sim, pawn, job["dest"])
+			if go.is_empty():
+				_abort(sim, pawn)
+				return
+			job["stand"] = go[0]
+			job["stage"] = "to_fire"
+			pawn.path.assign(go[1].slice(1))
+			pawn.dirty = true
+		"to_fire", "cook":
+			var fire: Dictionary = sim.layers.buildings.get(job["dest"], {})
+			if fire.is_empty() or not fire["built"]:
+				_abort(sim, pawn)
+				return
+			job["stage"] = "cook"
+			job["left"] -= work_speed(sim, pawn, "cook")
+			if job["left"] > 0:
+				return
+			pawn.carry = {}
+			place_item_near(sim, pawn.cell, "comida", 1)
+			_finish(sim, pawn)
+
+
 func _assign(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
 	var path: Array = job["path"]
 	job.erase("path")
-	job["stage"] = "goto" if job["type"] == "work" else "to_item"
-	if job["type"] == "work":
-		reserved_targets[job["target"]] = pawn.id
-	else:
-		reserved_items[job["from"]] = pawn.id
-		reserved_targets[job["dest"]] = pawn.id
+	match job["type"]:
+		"work":
+			job["stage"] = "goto"
+			reserved_targets[job["target"]] = pawn.id
+		"sleep":
+			job["stage"] = "goto"
+			if job["bed"] != Vector2i(-1, -1):
+				reserved_targets[job["bed"]] = pawn.id
+		"eat":
+			job["stage"] = "to_item"
+			reserved_items[job["from"]] = pawn.id
+		_:  # haul, cook
+			job["stage"] = "to_item"
+			reserved_items[job["from"]] = pawn.id
+			reserved_targets[job["dest"]] = pawn.id
 	pawn.job = job
 	pawn.progress = 0.0
 	pawn.path.assign(path.slice(1))
@@ -233,10 +450,12 @@ func _run_job(sim: Simulation, pawn: Pawn) -> void:
 	if pawn.cell != job["stand"]:
 		_abort(sim, pawn)  # no pudo llegar (le taparon el camino)
 		return
-	if job["type"] == "work":
-		_do_work(sim, pawn, job)
-	else:
-		_do_haul(sim, pawn, job)
+	match job["type"]:
+		"work": _do_work(sim, pawn, job)
+		"haul": _do_haul(sim, pawn, job)
+		"eat": _do_eat(sim, pawn, job)
+		"sleep": _do_sleep(sim, pawn, job)
+		"cook": _do_cook(sim, pawn, job)
 
 
 func _target_still_valid(sim: Simulation, job: Dictionary) -> bool:
@@ -364,6 +583,7 @@ func _finish(sim: Simulation, pawn: Pawn) -> void:
 
 ## Deja el trabajo (por una orden directa, o porque ya no se puede hacer).
 func _abort(sim: Simulation, pawn: Pawn) -> void:
+	pawn.sleeping = false
 	_release(pawn)
 	_drop_carry(sim, pawn)
 	pawn.job = {}

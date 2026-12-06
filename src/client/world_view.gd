@@ -37,6 +37,9 @@ var _pawn_layer: Node2D
 var _pawn_views: Dictionary = {}  # id -> PawnView
 var _hover := Vector2i(-1, -1)
 var _drag_start := Vector2i(-1, -1)
+var _night: CanvasModulate
+var _lights: Dictionary = {}  # celda de fogata -> PointLight2D
+var _light_texture: GradientTexture2D
 
 
 func setup(p_client: ClientState) -> void:
@@ -53,6 +56,19 @@ func setup(p_client: ClientState) -> void:
 	overlay.setup(client)
 	_pawn_layer = Node2D.new()
 	add_child(_pawn_layer)
+	_night = CanvasModulate.new()
+	add_child(_night)
+	_light_texture = GradientTexture2D.new()
+	_light_texture.width = 256
+	_light_texture.height = 256
+	_light_texture.fill = GradientTexture2D.FILL_RADIAL
+	_light_texture.fill_from = Vector2(0.5, 0.5)
+	_light_texture.fill_to = Vector2(1.0, 0.5)
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	_light_texture.gradient = g
+	client.layers.changed.connect(_update_lights)
 	camera = WorldCamera.new()
 	add_child(camera)
 	camera.make_current()
@@ -98,6 +114,45 @@ func _on_feature_changed(c: Vector2i, f: int) -> void:
 		_objects.set_cell(c, 0, Vector2i(TileArt.FEATURE_COLUMN + f, 0))
 
 
+## Luz ambiente según la hora: día claro, atardecer cálido, noche azulada.
+static func daylight(minute: int) -> Color:
+	var h := minute / 60.0
+	var day := Color(1, 1, 1)
+	var dusk := Color(1.0, 0.78, 0.6)
+	var night := Color(0.28, 0.32, 0.5)
+	if h >= 7.0 and h < 18.0:
+		return day
+	if h >= 18.0 and h < 19.5:
+		return day.lerp(dusk, (h - 18.0) / 1.5)
+	if h >= 19.5 and h < 21.0:
+		return dusk.lerp(night, (h - 19.5) / 1.5)
+	if h >= 5.0 and h < 7.0:
+		return night.lerp(day, (h - 5.0) / 2.0)
+	return night
+
+
+func _update_lights() -> void:
+	var fires := {}
+	for c in client.layers.buildings:
+		var b: Dictionary = client.layers.buildings[c]
+		if b["def"] == "fogata" and b["built"]:
+			fires[c] = true
+	for c in _lights.keys():
+		if not fires.has(c):
+			_lights[c].queue_free()
+			_lights.erase(c)
+	for c in fires:
+		if not _lights.has(c):
+			var l := PointLight2D.new()
+			l.texture = _light_texture
+			l.texture_scale = 1.6
+			l.color = Color(1.0, 0.7, 0.4)
+			l.energy = 1.1
+			l.position = cell_to_world(Vector2(c))
+			add_child(l)
+			_lights[c] = l
+
+
 func set_tool(t: String) -> void:
 	tool = t
 	_drag_start = Vector2i(-1, -1)
@@ -119,6 +174,7 @@ func _on_pawns_changed() -> void:
 				_select(id)
 		view.target = pos
 		view.set_status(client.pawns[id].get("job", ""), client.pawns[id].get("carry", {}))
+		view.set_sleeping(client.pawns[id].get("sleeping", false))
 
 
 func _select(id: int) -> void:
@@ -133,6 +189,9 @@ func _select(id: int) -> void:
 func _process(_delta: float) -> void:
 	if client == null or client.map == null:
 		return
+	_night.color = daylight(client.state.get("minute_of_day", 720))
+	for l in _lights.values():
+		l.energy = 1.0 + 0.12 * sin(Time.get_ticks_msec() / 90.0 + l.position.x)
 	var c := world_to_cell(get_global_mouse_position())
 	if c != _hover:
 		_hover = c

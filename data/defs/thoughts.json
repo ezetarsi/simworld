@@ -1,0 +1,16 @@
+[
+  {"id": "hambre", "label": "Tiene hambre", "value": -6},
+  {"id": "famelico", "label": "Muriéndose de hambre", "value": -20},
+  {"id": "cansado", "label": "Cansado", "value": -6},
+  {"id": "agotado", "label": "Agotado", "value": -14},
+  {"id": "frio", "label": "Pasando frío", "value": -6},
+  {"id": "mucho_frio", "label": "Congelándose", "value": -14},
+  {"id": "calor", "label": "Pasando calor", "value": -5},
+  {"id": "fogata_cerca", "label": "Al calor del fuego", "value": 2},
+  {"id": "comio_crudo", "label": "Comió crudo", "value": -4, "duration": 720},
+  {"id": "comio_caliente", "label": "Comió algo caliente", "value": 4, "duration": 720},
+  {"id": "durmio_en_piso", "label": "Durmió en el piso", "value": -5, "duration": 1440},
+  {"id": "durmio_en_cama", "label": "Durmió en una cama", "value": 2, "duration": 1440},
+  {"id": "optimista", "label": "Optimista", "value": 5},
+  {"id": "pesimista", "label": "Pesimista", "value": -5}
+]

@@ -10,6 +10,7 @@ const STARTING_PAWNS := 3
 
 var world_seed: int
 var tick_count: int = 0
+var start_minute: int = TimeOfDaySystem.START_MINUTE
 var state: Dictionary = {}
 var systems: Array[SimSystem] = []
 var map: WorldMap
@@ -17,6 +18,7 @@ var pathfinder := Pathfinder.new()
 var pawns: Dictionary = {}  # id -> Pawn, en orden de creación
 var movement := MovementSystem.new()
 var jobs := JobSystem.new()
+var needs := NeedsSystem.new()
 var layers: WorldLayers
 var defs  # base de definiciones (Defs en el juego)
 
@@ -28,6 +30,7 @@ var _pending_commands: Array[Dictionary] = []
 func _init(p_seed: int) -> void:
 	world_seed = p_seed
 	add_system(TimeOfDaySystem.new())
+	add_system(needs)
 	add_system(jobs)
 	add_system(movement)
 
@@ -128,9 +131,10 @@ func snapshot() -> Dictionary:
 	for pawn: Pawn in pawns.values():
 		pawn_list.append(pawn.to_dict())
 	return {
-		"version": 4,
+		"version": 5,
 		"seed": world_seed,
 		"tick": tick_count,
+		"start_minute": start_minute,
 		"state": state.duplicate(true),
 		"map": map.serialize() if map else {},
 		"layers": layers.serialize() if layers else {},

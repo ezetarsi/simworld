@@ -25,6 +25,11 @@ func apply_snapshot(snap: Dictionary) -> void:
 			"job": JobSystem.label(d.get("job", {}), d.get("forced", false)),
 			"carry": d.get("carry", {}),
 			"priorities": d.get("priorities", {}),
+			"needs": d.get("needs", {}),
+			"mood": d.get("mood", 0.5),
+			"thoughts": d.get("thoughts", []),
+			"sleeping": d.get("sleeping", false),
+			"temp": d.get("temp", 14.0),
 			"cell": d["cell"],
 			"next": path[0] if not path.is_empty() else d["cell"],
 			"progress": float(d.get("progress", 0.0)),
@@ -47,7 +52,7 @@ func apply_tick(p_tick: int, p_state: Dictionary, pawn_changes: Array) -> void:
 		p["cell"] = ch["cell"]
 		p["next"] = ch["next"]
 		p["progress"] = ch["progress"]
-		for k in ["job", "carry", "priorities"]:
+		for k in ["job", "carry", "priorities", "needs", "mood", "thoughts", "sleeping", "temp"]:
 			if ch.has(k):
 				p[k] = ch[k]
 	if not pawn_changes.is_empty():

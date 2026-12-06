@@ -11,11 +11,14 @@ var target: Vector2
 var selected: bool = false:
 	set(v):
 		selected = v
+		if _status:
+			_status.visible = v  # el cartel de tarea solo en el elegido: así no se pisan
 		queue_redraw()
 
 var _label: Label
 var _status: Label
 var _carry_color := Color(0, 0, 0, 0)
+var _sleeping := false
 
 
 func setup(id: int, pawn_name: String, world_pos: Vector2) -> void:
@@ -40,7 +43,14 @@ func setup(id: int, pawn_name: String, world_pos: Vector2) -> void:
 	_status.add_theme_color_override("font_outline_color", Color.BLACK)
 	_status.add_theme_constant_override("outline_size", 3)
 	add_child(_status)
+	_status.visible = selected
 	queue_redraw()
+
+
+func set_sleeping(v: bool) -> void:
+	if v != _sleeping:
+		_sleeping = v
+		queue_redraw()
 
 
 func set_status(job_text: String, carry: Dictionary) -> void:
@@ -64,6 +74,12 @@ func _draw() -> void:
 	draw_circle(Vector2(0, 3), 10, Color(0, 0, 0, 0.3))
 	draw_circle(Vector2.ZERO, 10, color)
 	draw_circle(Vector2(0, -4), 5, color.lightened(0.35))
+	if _sleeping:
+		draw_circle(Vector2.ZERO, 10, Color(0, 0, 0.1, 0.45))
+		var font := ThemeDB.fallback_font
+		draw_string_outline(font, Vector2(8, -10), "z", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color.BLACK)
+		draw_string(font, Vector2(8, -10), "z", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("cfe3ff"))
+		draw_string(font, Vector2(14, -17), "z", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("cfe3ff"))
 	if _carry_color.a > 0:
 		draw_rect(Rect2(Vector2(4, 0), Vector2(9, 9)), _carry_color)
 		draw_rect(Rect2(Vector2(4, 0), Vector2(9, 9)), Color.BLACK, false, 1.0)
