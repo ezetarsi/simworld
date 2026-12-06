@@ -4,5 +4,6 @@
   {"id": "cocina", "name": "Cocina", "work": "Cocinar y conservar comida"},
   {"id": "medicina", "name": "Medicina", "work": "Curar heridas y enfermedades"},
   {"id": "combate", "name": "Combate", "work": "Pelear y cazar"},
-  {"id": "mineria", "name": "Minería", "work": "Minar piedra y metales"}
+  {"id": "mineria", "name": "Minería", "work": "Minar piedra y metales"},
+  {"id": "intelecto", "name": "Intelecto", "work": "Investigar tecnología"}
 ]

@@ -15,32 +15,46 @@ var pawns: Dictionary = {}  # id -> {name, cell, next, progress}
 var animals: Dictionary = {}  # id -> {def, cell, next, progress, hp, state}
 
 
+func _init() -> void:
+	layers.pawn_added.connect(func(d: Dictionary):
+		_add_pawn(d)
+		pawns_changed.emit())
+
+
 func apply_snapshot(snap: Dictionary) -> void:
 	tick = int(snap.get("tick", 0))
 	state = snap.get("state", {})
 	pawns.clear()
 	for d in snap.get("pawns", []):
-		var path: Array = d.get("path", [])
-		pawns[int(d["id"])] = {
-			"name": d["name"],
-			"bio": d.get("bio", {}),
-			"job": JobSystem.label(d.get("job", {}), d.get("forced", false)),
-			"carry": d.get("carry", {}),
-			"priorities": d.get("priorities", {}),
-			"needs": d.get("needs", {}),
-			"mood": d.get("mood", 0.5),
-			"thoughts": d.get("thoughts", []),
-			"sleeping": d.get("sleeping", false),
-			"temp": d.get("temp", 14.0),
-			"health": d.get("health", {}),
-			"downed": d.get("health", {}).get("downed", false),
-			"dead": d.get("health", {}).get("dead", false),
-			"bleeding": false,
-			"ctrl": int(d.get("controller", 0)),
-			"cell": d["cell"],
-			"next": path[0] if not path.is_empty() else d["cell"],
-			"progress": float(d.get("progress", 0.0)),
-		}
+		_add_pawn(d)
+	_load_rest(snap)
+
+
+func _add_pawn(d: Dictionary) -> void:
+	var path: Array = d.get("path", [])
+	pawns[int(d["id"])] = {
+		"name": d["name"],
+		"bio": d.get("bio", {}),
+		"job": JobSystem.label(d.get("job", {}), d.get("forced", false)),
+		"carry": d.get("carry", {}),
+		"priorities": d.get("priorities", {}),
+		"needs": d.get("needs", {}),
+		"mood": d.get("mood", 0.5),
+		"thoughts": d.get("thoughts", []),
+		"sleeping": d.get("sleeping", false),
+		"temp": d.get("temp", 14.0),
+		"health": d.get("health", {}),
+		"downed": d.get("health", {}).get("downed", false),
+		"dead": d.get("health", {}).get("dead", false),
+		"bleeding": false,
+		"ctrl": int(d.get("controller", 0)),
+		"cell": d["cell"],
+		"next": path[0] if not path.is_empty() else d["cell"],
+		"progress": float(d.get("progress", 0.0)),
+	}
+
+
+func _load_rest(snap: Dictionary) -> void:
 	animals.clear()
 	for a in snap.get("animals", []):
 		animals[int(a["id"])] = {"def": a["def"], "cell": a["cell"], "next": a["path"][0] if not a["path"].is_empty() else a["cell"],

@@ -18,7 +18,7 @@ const PROGRESS_SYNC_EVERY := 20
 const KIND_BY_WORK := {"talar": "cut", "minar": "mine", "recolectar": "harvest"}
 const WORK_TICKS := {"cut": 120, "mine": 200, "harvest": 60}
 const YIELDS := {"cut": ["madera", 25], "mine": ["piedra", 12], "harvest": ["bayas", 10]}
-const SKILL_BY_KIND := {"cut": "cultivo", "mine": "mineria", "harvest": "cultivo", "build": "construccion", "cook": "cocina", "tend": "medicina"}
+const SKILL_BY_KIND := {"cut": "cultivo", "mine": "mineria", "harvest": "cultivo", "build": "construccion", "cook": "cocina", "tend": "medicina", "research": "intelecto"}
 const TEND_TICKS := 30
 const WAIT_TEND_MAX := 600
 const MEAL_TARGET := 6      # comidas que la colonia trata de tener listas
@@ -32,7 +32,7 @@ const EMERGENCY_REST := 0.05
 const DEFEND_RADIUS := 14   # colonos que ven a un depredador cazando a esta distancia salen a defender
 const WAKE_RADIUS := 4      # un depredador así de cerca despierta a quien duerme
 const DEFEND_REPATH := 10
-const LABELS := {"cut": "Talando", "mine": "Minando", "harvest": "Recolectando", "build": "Construyendo"}
+const LABELS := {"cut": "Talando", "mine": "Minando", "harvest": "Recolectando", "build": "Construyendo", "research": "Investigando"}
 const NEIGHBORS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 	Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]
 
@@ -321,6 +321,8 @@ func _find_job(sim: Simulation, pawn: Pawn) -> void:
 				job = _find_designation_job(sim, pawn, work)
 			"construir":
 				job = _find_build_job(sim, pawn)
+			"investigar":
+				job = _find_research_job(sim, pawn)
 			"acarrear":
 				job = _find_stockpile_haul(sim, pawn)
 		if not job.is_empty():
@@ -368,6 +370,22 @@ func _find_designation_job(sim: Simulation, pawn: Pawn, work: String) -> Diction
 		if not stand.is_empty():
 			return {"type": "work", "work": work, "kind": kind, "target": c, "stand": stand[0],
 				"path": stand[1], "left": float(WORK_TICKS[kind])}
+	return {}
+
+
+func _find_research_job(sim: Simulation, pawn: Pawn) -> Dictionary:
+	if not Research.can_research(sim):
+		return {}
+	var benches := []
+	for c in sim.layers.buildings:
+		var b: Dictionary = sim.layers.buildings[c]
+		if b["def"] == "mesa_investigacion" and b["built"] and not reserved_targets.has(c):
+			benches.append(c)
+	for c in _nearest(benches, pawn.cell):
+		var stand := _stand_next_to(sim, pawn, c)
+		if not stand.is_empty():
+			return {"type": "work", "work": "investigar", "kind": "research", "target": c, "stand": stand[0],
+				"path": stand[1], "left": float(Research.SESSION_TICKS)}
 	return {}
 
 
@@ -719,6 +737,9 @@ func _run_job(sim: Simulation, pawn: Pawn) -> void:
 
 func _target_still_valid(sim: Simulation, job: Dictionary) -> bool:
 	var c: Vector2i = job["target"]
+	if job["kind"] == "research":
+		var rb: Dictionary = sim.layers.buildings.get(c, {})
+		return not rb.is_empty() and rb["def"] == "mesa_investigacion" and rb["built"] and Research.can_research(sim)
 	if job["kind"] == "build":
 		if not sim.layers.is_blueprint(c):
 			return false
@@ -733,7 +754,7 @@ func work_speed(sim: Simulation, pawn: Pawn, kind: String) -> float:
 	var speed := 0.4 + 0.06 * level
 	for t in pawn.bio.get("traits", []):
 		speed *= float(sim.defs.get_def("traits", t).get("work_speed", 1.0))
-	return speed * float(pawn.health.get("work", 1.0))
+	return speed * float(pawn.health.get("work", 1.0)) * Research.work_bonus(sim, kind)
 
 
 func _do_work(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
@@ -741,8 +762,14 @@ func _do_work(sim: Simulation, pawn: Pawn, job: Dictionary) -> void:
 		_abort(sim, pawn)
 		return
 	job["stage"] = "work"
-	job["left"] -= work_speed(sim, pawn, job["kind"])
 	var c: Vector2i = job["target"]
+	if job["kind"] == "research":
+		# Cada tick en la mesa suma puntos; la sesión dura un rato fijo.
+		job["left"] -= 1.0
+		if Research.add_points(sim, work_speed(sim, pawn, "research")) or job["left"] <= 0:
+			_finish(sim, pawn)
+		return
+	job["left"] -= work_speed(sim, pawn, job["kind"])
 	if job["kind"] == "build":
 		var b: Dictionary = sim.layers.buildings[c]
 		var total := float(sim.defs.get_def("buildings", b["def"]).get("work", 100))

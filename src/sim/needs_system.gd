@@ -53,7 +53,8 @@ func _trait_factor(sim: Simulation, pawn: Pawn, key: String) -> float:
 
 
 func tick(sim: Simulation) -> void:
-	sim.state["temp_outdoor"] = snappedf(outdoor_temp(sim.state.get("minute_of_day", 0)), 0.1)
+	sim.state["temp_outdoor"] = snappedf(outdoor_temp(sim.state.get("minute_of_day", 0))
+		+ float(sim.state.get("temp_offset", 0.0)), 0.1)
 	if not enabled or sim.layers == null:
 		return
 	if sim.tick_count % MOOD_EVERY == 1:

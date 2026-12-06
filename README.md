@@ -50,6 +50,18 @@ Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién s
 - En cooperativo se mezclan: cada jugador puede encarnar a un colono distinto (anillo y nombre en su color) o supervisar. Un colono encarnado sólo obedece a su jugador. Si alguien se va, su colono vuelve a manejarse solo.
 - La velocidad es compartida: cualquiera puede pausar (Espacio) o elegir x1, x2, x3 (teclas 1 a 3), y se avisa quién la cambió. En pausa se pueden seguir dando órdenes.
 
+## Narrador, investigación y objetivos
+
+- **Narrador**: desde el segundo día, cada 0,6 a 1,6 días pasa algo: rastreros (más con los días), un errante que pide quedarse, una ola de frío, una cápsula de suministros o una plaga de hongos en los arbustos. Después de dos amenazas seguidas viene un respiro. `--no-events` lo apaga.
+- **Investigación**: construí una "Mesa invest.", elegí un proyecto en el panel "Investigación" y los colonos con el trabajo "Investigar" suman puntos (según su Intelecto). Proyectos: Herramientas de piedra (talar y minar +25%), Medicina herbal (tratamientos +15%) y Albañilería (habilita la pared de piedra).
+- **Objetivos**: arriba a la izquierda, una guía de qué hacer (fogata, camas, comida, investigar, sobrevivir 7 días).
+
+## Guardar y cargar
+
+- Sólo el anfitrión (o el servidor) guarda. "Guardar" crea una partida nueva con fecha, F5 guarda rápido y cada día de juego se autoguarda.
+- Las partidas quedan en `%APPDATA%\Godot\app_userdata\Simworld\saves` y aparecen en el menú principal para cargarlas. Servidor dedicado: `--load=ruta.sav`.
+- Al cargar, cada colono vuelve a decidir qué hacer y nadie queda encarnado.
+
 ## Salud y combate
 
 - Cada herida (corte, contusión, fractura) cae en una parte del cuerpo. Los cortes sangran; perder mucha sangre o tener mucho dolor deja al colono caído, y si pierde toda la sangre o se destruye la cabeza o el torso, muere.
@@ -68,6 +80,8 @@ Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién s
 - `--start-hour=H`: hora del día al empezar (por defecto 6).
 - `--test-predator` (cliente): suelta un rastrero y cierra con 0 cuando ya no está (muerto o huido), informando heridas y sucesos.
 - `--predator-at=N` (servidor o anfitrión): suelta un rastrero en el tick N.
+- `--kit`: arranca con comida y madera (como "Partida nueva" del menú).
+- `--show-research`: abre el panel de investigación al arrancar.
 - `--test-possess` (cliente o anfitrión): encarna a un colono, le hace talar un árbol y lo suelta; cierra con 0 si todo anduvo.
 - `--possess-first` (anfitrión): arranca encarnando al primer colono.
 - `--name=Nombre`: nombre del jugador (se ve en el colono que encarna).

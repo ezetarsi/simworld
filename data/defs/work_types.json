@@ -39,5 +39,11 @@
     "id": "acarrear",
     "name": "Acarrear",
     "order": 7
+  },
+  {
+    "id": "investigar",
+    "name": "Investigar",
+    "skill": "intelecto",
+    "order": 4
   }
 ]

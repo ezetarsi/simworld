@@ -1,0 +1,5 @@
+[
+  {"id": "herramientas_piedra", "name": "Herramientas de piedra", "cost": 900, "desc": "Hachas y picos con filo de piedra: talar y minar un 25% más rápido."},
+  {"id": "medicina_herbal", "name": "Medicina herbal", "cost": 1200, "desc": "Cataplasmas y vendas hervidas: los tratamientos son un 15% mejores."},
+  {"id": "albanileria", "name": "Albañilería", "cost": 1500, "desc": "Paredes de piedra: tardan más en hacerse pero aguantan mucho más."}
+]

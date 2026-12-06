@@ -101,6 +101,7 @@ static func tend_quality(sim: Simulation, doctor: Pawn, patient: Pawn) -> float:
 	var q := 0.2 + 0.035 * level + sim.rng("tend").randf_range(-0.15, 0.15)
 	if patient.bed != Vector2i(-1, -1) and patient.cell == patient.bed:
 		q += 0.1
+	q += Research.tend_bonus(sim)
 	if doctor == patient:
 		q *= 0.7
 	for t in doctor.bio.get("traits", []):

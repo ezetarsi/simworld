@@ -12,6 +12,7 @@ const SPAWN_ANIMAL := "spawn_animal"   # herramienta de prueba: suelta un depred
 const POSSESS := "possess"            # el jugador encarna a un colono (modo Encarnado)
 const RELEASE := "release"            # lo suelta: vuelve a manejarse solo
 const SET_SPEED := "set_speed"        # 0 = pausa, 1..3; es compartida por todos
+const SET_RESEARCH := "set_research"  # proyecto de investigación actual ("" = ninguno)
 const PAWN_ACT := "pawn_act"          # el colono encarnado hace lo que corresponda en una celda
 
 const MAX_AREA := 2500  # celdas por orden
@@ -55,6 +56,10 @@ static func set_speed(value: int) -> Dictionary:
 	return {"type": SET_SPEED, "speed": value}
 
 
+static func set_research(id: String) -> Dictionary:
+	return {"type": SET_RESEARCH, "project": id}
+
+
 static func pawn_act(pawn_id: int, cell: Vector2i) -> Dictionary:
 	return {"type": PAWN_ACT, "pawn": pawn_id, "cell": cell}
 
@@ -81,6 +86,14 @@ static func validate(sim: Simulation, cmd: Dictionary, peer_id: int) -> String:
 				return "%s está muerto" % pawn.name
 			return _locked(sim, pawn, peer_id)
 		RELEASE:
+			return ""
+		SET_RESEARCH:
+			if typeof(cmd.get("project")) != TYPE_STRING:
+				return "orden mal formada"
+			if cmd["project"] != "" and sim.defs.get_def("research", cmd["project"]).is_empty():
+				return "proyecto desconocido"
+			if Research.is_done(sim, cmd["project"]):
+				return "ya está investigado"
 			return ""
 		SET_SPEED:
 			if typeof(cmd.get("speed")) != TYPE_INT or cmd["speed"] < 0 or cmd["speed"] > 3:
@@ -123,6 +136,9 @@ static func validate(sim: Simulation, cmd: Dictionary, peer_id: int) -> String:
 		PLACE_BUILDING:
 			if typeof(cmd.get("def")) != TYPE_STRING or sim.defs.get_def("buildings", cmd["def"]).is_empty():
 				return "construcción desconocida"
+			var req: String = sim.defs.get_def("buildings", cmd["def"]).get("requires", "")
+			if req != "" and not Research.is_done(sim, req):
+				return "hace falta investigar %s" % sim.defs.get_def("research", req).get("name", req)
 			if typeof(cmd.get("cells")) != TYPE_ARRAY or cmd["cells"].size() > MAX_AREA:
 				return "orden mal formada"
 			for c in cmd["cells"]:
@@ -190,6 +206,12 @@ static func apply(sim: Simulation, cmd: Dictionary) -> bool:
 			return true
 		RELEASE:
 			sim.release_peer(peer)
+			return true
+		SET_RESEARCH:
+			Research.set_current(sim, cmd["project"])
+			if cmd["project"] != "":
+				sim.layers.log_event("%s eligió investigar %s" % [sim.player_name(peer),
+					sim.defs.get_def("research", cmd["project"]).get("name", cmd["project"])])
 			return true
 		SET_SPEED:
 			if sim.speed != cmd["speed"]:

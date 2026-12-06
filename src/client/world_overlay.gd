@@ -63,7 +63,7 @@ func _draw_building(c: Vector2i, b: Dictionary) -> void:
 			draw_rect(Rect2(r.position + Vector2(3, TILE - 6), Vector2((TILE - 6) * b["progress"], 3)), Color("8fd16a"))
 		return
 	match b["def"]:
-		"pared":
+		"pared", "pared_piedra":
 			draw_rect(r, col)
 			draw_rect(r, col.darkened(0.4), false, 2.0)
 			draw_line(r.position + Vector2(0, 11), r.position + Vector2(TILE, 11), col.darkened(0.25), 1.0)
@@ -80,5 +80,10 @@ func _draw_building(c: Vector2i, b: Dictionary) -> void:
 			draw_circle(r.get_center(), 11, Color("4a4540"))
 			draw_circle(r.get_center(), 7, col)
 			draw_circle(r.get_center() + Vector2(0, -2), 4, Color("ffd36b"))
+		"mesa_investigacion":
+			draw_rect(Rect2(r.position + Vector2(2, 6), Vector2(TILE - 4, TILE - 12)), Color("5d4037"))
+			draw_rect(Rect2(r.position + Vector2(4, 8), Vector2(TILE - 8, TILE - 16)), col)
+			draw_rect(Rect2(r.position + Vector2(8, 10), Vector2(8, 6)), Color("eceff1"))
+			draw_circle(r.position + Vector2(TILE - 10, 13), 3, Color("80deea"))
 		_:
 			draw_rect(r.grow(-4), col)

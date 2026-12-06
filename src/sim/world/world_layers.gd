@@ -8,6 +8,7 @@ extends RefCounted
 signal changed
 signal feature_changed(cell: Vector2i, feature: int)
 signal event_logged(text: String)
+signal pawn_added(data: Dictionary)  # llegó un colono nuevo a mitad de partida
 
 const DESIGNATION_CUT := "cut"
 const DESIGNATION_MINE := "mine"
@@ -89,6 +90,10 @@ func _log(layer: String, c: Vector2i, value) -> void:
 		_changes.append([layer, c, value])
 
 
+func log_new_pawn(data: Dictionary) -> void:
+	_log("pawn", Vector2i.ZERO, data)
+
+
 func take_changes() -> Array:
 	var out := _changes
 	_changes = []
@@ -109,6 +114,7 @@ func apply_changes(list: Array) -> void:
 			"feature": set_feature(c, ch[2])
 			"blocked": set_blocked(c, ch[2])
 			"event": log_event(ch[2])
+			"pawn": pawn_added.emit(ch[2])
 	record = was
 	if not list.is_empty():
 		changed.emit()

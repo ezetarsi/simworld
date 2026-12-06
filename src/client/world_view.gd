@@ -22,6 +22,8 @@ const TOOLS := {
 	"puerta": ["build", "puerta", Color("5aa9ff")],
 	"cama": ["build", "cama", Color("5aa9ff")],
 	"fogata": ["build", "fogata", Color("5aa9ff")],
+	"mesa_investigacion": ["build", "mesa_investigacion", Color("5aa9ff")],
+	"pared_piedra": ["build", "pared_piedra", Color("5aa9ff")],
 }
 
 const TILE := TileArt.TILE
@@ -284,7 +286,7 @@ func _apply_tool(rect: Rect2i) -> void:
 			Net.send_command(SimCommands.stockpile(rect, spec[1]))
 		"build":
 			var cells: Array = []
-			if spec[1] == "pared":
+			if spec[1] in ["pared", "pared_piedra"]:
 				for y in range(rect.position.y, rect.end.y):
 					for x in range(rect.position.x, rect.end.x):
 						# Paredes: solo el borde del rectángulo (así se arma una habitación).

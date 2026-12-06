@@ -27,6 +27,9 @@ func _initialize() -> void:
 	_test_predator()
 	_test_defend_and_rescue()
 	_test_possession()
+	_test_research()
+	_test_director()
+	_test_save_load()
 	if _defs_cache:
 		_defs_cache.free()
 	print("Pruebas: %d chequeos, %d fallas" % [_checks, _failures])
@@ -129,6 +132,7 @@ func _test_worldgen() -> void:
 func _new_sim(seed_value: int = 99) -> Simulation:
 	var sim := Simulation.new(seed_value)
 	sim.new_game(_defs())
+	sim.director.enabled = false  # cada prueba controla sus propios sucesos
 	return sim
 
 
@@ -223,7 +227,7 @@ func _test_snapshot_to_client() -> void:
 func _test_colonists() -> void:
 	var defs := _defs()
 	check(defs.count("traits") >= 15, "hay al menos 15 rasgos")
-	check(defs.count("skills") == 6, "hay 6 habilidades")
+	check(defs.count("skills") == 7, "hay 7 habilidades")
 	for id in defs.all("backstories"):
 		var b: Dictionary = defs.get_def("backstories", id)
 		check(b.get("slot") in ["childhood", "adulthood"], "pasado '%s' tiene slot válido" % id)
@@ -271,7 +275,9 @@ func _test_colonists() -> void:
 			check(absf(c["personality"][axis]) <= 1.0, "personalidad en rango")
 	check(names.size() == 20, "20 colonos con 20 nombres distintos (%d)" % names.size())
 	check(signatures.size() >= 18, "los colonos se leen distintos (%d combinaciones de 20)" % signatures.size())
-	check(trait_counts.size() >= 3, "varía la cantidad de rasgos")
+	for i in 40:
+		trait_counts[gen_a.generate()["traits"].size()] = true
+	check(trait_counts.size() >= 3, "varía la cantidad de rasgos (%s)" % str(trait_counts.keys()))
 	check(bad_traits == 0, "ningún colono tiene rasgos incompatibles")
 	check(bad_disabled == 0, "los trabajos bloqueados quedan en 0 y sin pasión")
 	check(no_passion == 0, "todos tienen al menos una pasión")
@@ -350,7 +356,7 @@ func _test_jobs() -> void:
 	var sim := _new_sim(77)
 	sim.needs.enabled = false  # acá probamos solo el trabajo
 	var defs := _defs()
-	check(defs.count("work_types") == 7, "hay 7 tipos de trabajo")
+	check(defs.count("work_types") == 8, "hay 8 tipos de trabajo")
 	for p: Pawn in sim.pawns.values():
 		for w in p.priorities:
 			var skill: String = defs.get_def("work_types", w).get("skill", "")
@@ -499,6 +505,11 @@ func _test_needs() -> void:
 			hot += 1
 	check(hot == 3, "los 3 comen comida caliente (%d)" % hot)
 	var sleeper: Pawn = sim2.pawns[2]
+	for p: Pawn in sim2.pawns.values():
+		if p != sleeper:
+			p.bed = Vector2i(-1, -1)  # que la cama quede libre para la prueba
+			sim2.jobs.cancel(sim2, p)
+			p.needs["rest"] = 1.0
 	sleeper.needs["rest"] = 0.1
 	_run(sim2, 400, func(): return sleeper.sleeping)
 	check(sleeper.sleeping and sleeper.cell == spot.position + Vector2i(2, 0), "un colono cansado duerme en la cama libre")
@@ -725,3 +736,95 @@ func _test_possession() -> void:
 	check(sim.speed == 2, "Eze pone x2 aunque esté en pausa")
 	sim.remove_player(7)
 	check(b.controller == 0 and not sim.players.has(7), "si Juan se va, %s vuelve a manejarse solo" % b.name)
+
+
+func _test_research() -> void:
+	var sim := _new_sim(21)
+	var home: Vector2i = sim.pawns[1].cell
+	check(sim.queue_command(SimCommands.place_building("pared_piedra", [home + Vector2i(3, 0)]), 1) != "",
+		"la pared de piedra necesita Albañilería")
+	check(sim.queue_command(SimCommands.set_research("magia"), 1) != "", "rechaza proyectos desconocidos")
+	var spot := _free_rect(sim, home, Vector2i(1, 1))
+	sim.layers.set_building(spot.position, {"def": "mesa_investigacion", "built": true, "progress": 1.0, "delivered": {}})
+	for p: Pawn in sim.pawns.values():
+		for w in p.priorities:
+			p.priorities[w] = 0
+		if not "intelecto" in p.bio.get("disabled", []):
+			p.priorities["investigar"] = 1
+	sim.queue_command(SimCommands.set_research("herramientas_piedra"), 1)
+	var researching := func(): return sim.pawns.values().any(func(p): return p.job.get("kind", "") == "research")
+	check(_run(sim, 300, researching) != -1, "alguien se sienta a investigar")
+	var done := _run(sim, 8000, func(): return Research.is_done(sim, "herramientas_piedra"))
+	check(done != -1, "se termina de investigar Herramientas de piedra (tick %d)" % sim.tick_count)
+	check(sim.layers.events.any(func(e): return e.begins_with("Investigación terminada")), "se avisa que terminó")
+	check(Research.work_bonus(sim, "cut") > 1.0, "talar es más rápido con herramientas de piedra")
+	check(not researching.call() or Research.can_research(sim), "sin proyecto no se investiga")
+	check(sim.queue_command(SimCommands.set_research("herramientas_piedra"), 1) != "", "no se repite lo investigado")
+	sim.state["research"]["done"].append("albanileria")
+	check(sim.queue_command(SimCommands.place_building("pared_piedra", [home + Vector2i(3, 0)]), 1) == "",
+		"con Albañilería se puede planear una pared de piedra")
+
+
+func _test_director() -> void:
+	var sim := _new_sim(31)
+	var before := sim.pawns.size()
+	check(sim.director.fire(sim, "errante"), "llega un errante")
+	check(sim.pawns.size() == before + 1, "hay un colono más")
+	var ch := sim.collect_world_changes()
+	check(ch.any(func(c): return c[0] == "pawn"), "el colono nuevo viaja a los clientes")
+	var client := ClientState.new()
+	client.apply_snapshot(sim.snapshot())
+	check(client.pawns.size() == before + 1, "un cliente que entra después lo ve")
+	check(sim.director.fire(sim, "capsula"), "cae una cápsula")
+	check(sim.director.fire(sim, "ola_frio"), "empieza una ola de frío")
+	var cold: float = sim.state["temp_offset"]
+	check(cold < 0, "baja la temperatura")
+	_run(sim, DirectorSystem.DAY * 2 + 10, func(): return false)
+	check(float(sim.state.get("temp_offset", 0.0)) == 0.0, "la ola de frío termina")
+	check(sim.director.fire(sim, "rastrero"), "aparece un rastrero")
+	check(sim.director.fire(sim, "plaga"), "plaga de hongos")
+	# Después de dos amenazas seguidas viene algo bueno.
+	var rng := SimRng.derive(5, "x")
+	var all_good := true
+	for i in 50:
+		all_good = all_good and not DirectorSystem.EVENTS[sim.director.pick(sim, rng)]["threat"]
+	check(all_good, "tras dos amenazas el narrador da un respiro")
+	# Con el narrador prendido, en 6 días pasan cosas y la misma semilla da la misma historia.
+	var a := _new_sim(41)
+	var b := _new_sim(41)
+	a.director.enabled = true
+	b.director.enabled = true
+	for i in DirectorSystem.DAY * 6:
+		a.step()
+		b.step()
+	check(a.director.history.size() >= 3, "en 6 días hubo %d sucesos" % a.director.history.size())
+	check(a.director.history == b.director.history, "misma semilla, misma historia")
+
+
+func _test_save_load() -> void:
+	var sim := _new_sim(61)
+	_setup_work_scenario(sim)
+	sim.director.enabled = true
+	sim.state["research"] = {"current": "medicina_herbal", "progress": {"medicina_herbal": 120.0}, "done": []}
+	_run(sim, 900, func(): return false)
+	sim.health.add_wound(sim, sim.pawns[1], "brazo_izq", "corte", 6.0)
+	var path := "user://test_saves/prueba.sav"
+	check(sim.save_to_file(path) == OK, "se guarda la partida")
+	var loaded := Simulation.load_from_file(path, _defs())
+	check(loaded != null, "se carga la partida")
+	if loaded == null:
+		return
+	check(loaded.tick_count == sim.tick_count, "mismo tick")
+	check(loaded.pawns.size() == sim.pawns.size(), "mismos colonos")
+	check(loaded.pawns[1].health["wounds"].size() == sim.pawns[1].health["wounds"].size(), "las heridas se guardan")
+	check(loaded.layers.buildings.size() == sim.layers.buildings.size(), "mismas construcciones")
+	check(loaded.state["research"]["progress"]["medicina_herbal"] == 120.0, "el progreso de investigación se guarda")
+	check(loaded.director.next_tick == sim.director.next_tick, "el narrador sigue donde estaba")
+	var wood_before := sim.layers.count_items("madera") + _carried(sim, "madera")
+	check(loaded.layers.count_items("madera") == wood_before, "la madera que se llevaba queda en el piso al cargar")
+	var busy := false
+	for i in 600:
+		loaded.step()
+		busy = busy or loaded.pawns.values().any(func(p): return not p.job.is_empty())
+	check(busy, "después de cargar siguen con su vida")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

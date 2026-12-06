@@ -15,6 +15,9 @@ extends Node
 ##   --demo                  (anfitrión o servidor) arma una colonia de ejemplo: recolectar, talar, almacén, fogata y camas
 ##   --test-predator         el cliente suelta un rastrero y espera a que muera o huya (informa heridas)
 ##   --test-possess          el cliente encarna a un colono, lo hace talar un árbol y lo suelta
+##   --load=ruta.sav         (servidor o anfitrión) carga una partida guardada
+##   --kit                   (servidor o anfitrión) arranca con comida y madera, como desde el menú
+##   --no-events             apaga el narrador (sin sucesos al azar)
 ##   --possess-first         (anfitrión) arranca encarnando al primer colono
 ##   --select-wounded        antes de la captura elige al colono más herido y centra la cámara
 ##   --predator-at=N         (anfitrión o servidor) suelta un rastrero en el tick N
@@ -22,6 +25,9 @@ extends Node
 const LOG_EVERY_TICKS := 100  # 5 segundos a x1
 const SYNC_EVERY_TICKS := 2   # 10 veces por segundo a x1
 const FULL_SYNC_EVERY_TICKS := 20
+const AUTOSAVE_EVERY := 1440  # una vez por día de juego
+const SAVE_DIR := "user://saves"
+const AUTOSAVE_PATH := "user://saves/autoguardado.sav"
 
 var args: Dictionary = {}
 var sim: Simulation
@@ -51,6 +57,10 @@ var _last_speed := 1
 var _pause_accum := 0.0
 var _test_possess_state := ""
 var _test_tree := Vector2i(-1, -1)
+var _research_panel: PanelContainer
+var _research_box: VBoxContainer
+var _pause_label: Label
+var _goals_label: RichTextLabel
 
 
 func _ready() -> void:
@@ -124,14 +134,34 @@ func _defs_summary() -> String:
 func _start_server() -> void:
 	var seed_value := int(args.get("seed", Time.get_unix_time_from_system()))
 	quit_after_ticks = int(args.get("quit-after-ticks", -1))
-	sim = Simulation.new(seed_value)
-	if args.has("start-hour"):
-		sim.start_minute = clampi(int(args["start-hour"]), 0, 23) * 60
 	var t0 := Time.get_ticks_msec()
-	sim.new_game(Defs)
-	Log.info("sim", "Partida nueva con semilla %d: mapa %dx%d y %d colonos en %d ms" % [
-		seed_value, sim.map.width, sim.map.height, sim.pawns.size(), Time.get_ticks_msec() - t0])
-	sim.speed = clampi(int(args.get("speed", 1)), 0, 3)
+	if args.has("load"):
+		sim = Simulation.load_from_file(String(args["load"]), Defs)
+		if sim == null:
+			Log.error("main", "No se pudo cargar %s" % args["load"])
+			_show_toast("No se pudo cargar la partida")
+			if DisplayServer.get_name() == "headless":
+				get_tree().quit(1)
+			return
+		Log.info("sim", "Partida cargada de %s: día %d, %d colonos, en %d ms" % [
+			args["load"], sim.tick_count / 1440 + 1, sim.pawns.size(), Time.get_ticks_msec() - t0])
+	else:
+		sim = Simulation.new(seed_value)
+		if args.has("start-hour"):
+			sim.start_minute = clampi(int(args["start-hour"]), 0, 23) * 60
+		sim.new_game(Defs)
+		Log.info("sim", "Partida nueva con semilla %d: mapa %dx%d y %d colonos en %d ms" % [
+			seed_value, sim.map.width, sim.map.height, sim.pawns.size(), Time.get_ticks_msec() - t0])
+	sim.director.enabled = not args.has("no-events")
+	if args.has("kit") and not args.has("load"):
+		# Partida desde el menú: arranca con algo de comida y madera al lado del grupo.
+		var home: Vector2i = sim.pawns.values()[0].cell
+		JobSystem.place_item_near(sim, home + Vector2i(0, 2), "comida", 8)
+		JobSystem.place_item_near(sim, home + Vector2i(1, 2), "madera", 40)
+		sim.layers.log_event("Aterrizaron. Hay comida para unos días y algo de madera: armen un refugio antes de la noche")
+	sim.director.director_event.connect(func(id: String, text: String):
+		Log.info("narrador", "%s: %s" % [id, text]))
+	sim.speed = clampi(int(args.get("speed", sim.speed)), 0, 3)
 	sim.state["speed"] = sim.speed
 	clock.speed = maxi(sim.speed, 1)
 	sim.movement.pawn_arrived.connect(func(p: Pawn):
@@ -140,7 +170,7 @@ func _start_server() -> void:
 	sim.jobs.job_done.connect(func(p: Pawn, job: Dictionary):
 		var where: Vector2i = job.get("target", job.get("dest", p.cell))
 		Log.info("trabajo", "%s terminó: %s en %s" % [p.name, JobSystem.label(job), where]))
-	if args.has("demo"):
+	if args.has("demo") and not args.has("load"):
 		var home: Vector2i = sim.pawns[1].cell
 		for cmd in [SimCommands.designate("harvest", Rect2i(home - Vector2i(20, 20), Vector2i(40, 40))),
 				SimCommands.stockpile(Rect2i(home + Vector2i(-6, 2), Vector2i(4, 4)), true),
@@ -192,12 +222,26 @@ func _after_tick() -> void:
 			t, TimeOfDaySystem.format_time(sim.state), Net.players.size()])
 	if t % SYNC_EVERY_TICKS == 0:
 		_sync(t % FULL_SYNC_EVERY_TICKS == 0)
+	if t % AUTOSAVE_EVERY == 0:
+		_save_game(AUTOSAVE_PATH)
 	if args.has("predator-at") and t == int(args["predator-at"]):
 		Log.info("main", "Suelto un rastrero (--predator-at)")
 		sim.queue_command(SimCommands.spawn_animal("rastrero"), 1)
 	if quit_after_ticks > 0 and t >= quit_after_ticks:
 		Log.info("main", "Llegó a %d ticks, cerrando OK" % t)
 		get_tree().quit(0)
+
+
+func _save_game(path: String) -> void:
+	if sim == null:
+		return
+	var err := sim.save_to_file(path)
+	if err == OK:
+		Log.info("main", "Partida guardada en %s" % ProjectSettings.globalize_path(path))
+		_show_toast("Partida guardada", Color("a5d6a7"))
+	else:
+		Log.error("main", "No se pudo guardar en %s (error %d)" % [path, err])
+		_show_toast("No se pudo guardar la partida")
 
 
 func _sync(full: bool) -> void:
@@ -476,12 +520,29 @@ func _build_ui() -> void:
 		_sheet.show_colonist(client.pawns.get(id, {})))
 	_build_alerts(layer)
 	_build_modes(layer)
+	_build_research(layer)
+	_goals_label = RichTextLabel.new()
+	_goals_label.bbcode_enabled = true
+	_goals_label.fit_content = true
+	_goals_label.scroll_active = false
+	_goals_label.custom_minimum_size = Vector2(300, 0)
+	_goals_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_goals_label.add_theme_font_size_override("normal_font_size", 12)
+	_goals_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_goals_label.add_theme_constant_override("outline_size", 4)
+	box.add_child(_goals_label)
+	if args.has("show-research"):
+		_research_panel.show()
+		_refresh_research()
 	var refresh := Timer.new()
 	refresh.wait_time = 0.5
 	refresh.autostart = true
 	refresh.timeout.connect(func():
 		_refresh_alerts()
 		_refresh_players()
+		_refresh_goals()
+		if _research_panel.visible:
+			_refresh_research()
 		if view.selected_id != -1 and _sheet.visible:
 			_sheet.show_colonist(client.pawns.get(view.selected_id, {})))
 	add_child(refresh)
@@ -490,9 +551,10 @@ func _build_ui() -> void:
 
 
 const TOOLBAR := [
-	["select", "Seleccionar"], ["cut", "Talar"], ["mine", "Minar"], ["harvest", "Recolectar"],
-	["cancel", "Cancelar"], ["stockpile", "Almacén"], ["unstockpile", "Quitar almacén"],
+	["select", "Elegir"], ["cut", "Talar"], ["mine", "Minar"], ["harvest", "Recolectar"],
+	["cancel", "Cancelar"], ["stockpile", "Almacén"], ["unstockpile", "Quitar alm."],
 	["pared", "Pared"], ["puerta", "Puerta"], ["cama", "Cama"], ["fogata", "Fogata"],
+	["mesa_investigacion", "Mesa invest."], ["pared_piedra", "Pared piedra"],
 ]
 
 
@@ -502,8 +564,11 @@ func _build_toolbar(layer: CanvasLayer) -> void:
 	bar.anchor_bottom = 1.0
 	bar.offset_top = -44
 	bar.offset_left = 12
-	bar.add_theme_constant_override("separation", 4)
+	bar.add_theme_constant_override("separation", 3)
 	layer.add_child(bar)
+	bar.child_entered_tree.connect(func(n: Node):
+		if n is Button:
+			n.add_theme_font_size_override("font_size", 13))
 	var group := ButtonGroup.new()
 	for t in TOOLBAR:
 		var b := Button.new()
@@ -525,8 +590,29 @@ func _build_toolbar(layer: CanvasLayer) -> void:
 	work_btn.focus_mode = Control.FOCUS_NONE
 	work_btn.toggled.connect(func(on: bool): _work_panel.visible = on)
 	bar.add_child(work_btn)
+	var res_btn := Button.new()
+	res_btn.text = "Investigación"
+	res_btn.toggle_mode = true
+	res_btn.focus_mode = Control.FOCUS_NONE
+	res_btn.toggled.connect(func(on: bool):
+		_research_panel.visible = on
+		if on:
+			_refresh_research())
+	bar.add_child(res_btn)
+	if sim != null or args.has("host") or not args.has("connect"):
+		var save_btn := Button.new()
+		save_btn.text = "Guardar"
+		save_btn.focus_mode = Control.FOCUS_NONE
+		save_btn.tooltip_text = "Guarda la partida (F5 guarda rápido). Sólo el anfitrión."
+		save_btn.pressed.connect(func():
+			if sim != null:
+				_save_game("%s/partida_%s.sav" % [SAVE_DIR, Time.get_datetime_string_from_system().replace(":", "-")])
+			else:
+				_show_toast("Sólo el anfitrión puede guardar"))
+		bar.add_child(save_btn)
 	var pred_btn := Button.new()
-	pred_btn.text = "Rastrero (prueba)"
+	pred_btn.text = "Rastrero"
+	pred_btn.tooltip_text = "Prueba: suelta un depredador en el borde del mapa"
 	pred_btn.focus_mode = Control.FOCUS_NONE
 	pred_btn.pressed.connect(func(): Net.send_command(SimCommands.spawn_animal("rastrero")))
 	bar.add_child(pred_btn)
@@ -614,6 +700,15 @@ func _build_modes(layer: CanvasLayer) -> void:
 	_toast.add_theme_color_override("font_outline_color", Color.BLACK)
 	_toast.add_theme_constant_override("outline_size", 4)
 	top.add_child(_toast)
+	_pause_label = Label.new()
+	_pause_label.text = "PAUSA"
+	_pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_label.add_theme_font_size_override("font_size", 28)
+	_pause_label.add_theme_color_override("font_color", Color("fff59d"))
+	_pause_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_pause_label.add_theme_constant_override("outline_size", 6)
+	_pause_label.hide()
+	top.add_child(_pause_label)
 	view.possessed_changed.connect(func(id: int):
 		if id == -1:
 			_mode_label.text = "Supervisor"
@@ -622,6 +717,114 @@ func _build_modes(layer: CanvasLayer) -> void:
 			_mode_label.text = "Encarnado: %s" % client.pawns[id]["name"]
 			_possess_btn.text = "Soltar (E)"
 		_refresh_players())
+
+
+## Panel de investigación: proyectos, avance y cuál se está investigando.
+func _build_research(layer: CanvasLayer) -> void:
+	_research_panel = PanelContainer.new()
+	_research_panel.anchor_top = 1.0
+	_research_panel.anchor_bottom = 1.0
+	_research_panel.offset_left = 460
+	_research_panel.offset_top = -330
+	_research_panel.offset_bottom = -52
+	_research_panel.custom_minimum_size = Vector2(440, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.08, 0.09, 0.11, 0.92)
+	style.set_corner_radius_all(6)
+	style.set_content_margin_all(10)
+	_research_panel.add_theme_stylebox_override("panel", style)
+	layer.add_child(_research_panel)
+	_research_box = VBoxContainer.new()
+	_research_panel.add_child(_research_box)
+	_research_panel.hide()
+
+
+func _refresh_research() -> void:
+	for c in _research_box.get_children():
+		c.queue_free()
+	var r: Dictionary = client.state.get("research", {"current": "", "progress": {}, "done": []})
+	var title := Label.new()
+	title.text = "Investigación (hace falta una mesa de investigación y alguien con Investigar)"
+	title.add_theme_font_size_override("font_size", 12)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_research_box.add_child(title)
+	var ids: Array = Defs.all("research").keys()
+	ids.sort_custom(func(a, b): return Defs.get_def("research", a)["cost"] < Defs.get_def("research", b)["cost"])
+	for id in ids:
+		var d: Dictionary = Defs.get_def("research", id)
+		var row := VBoxContainer.new()
+		var head := HBoxContainer.new()
+		var name := Label.new()
+		var done: bool = id in r.get("done", [])
+		var current: bool = r.get("current", "") == id
+		name.text = "%s%s" % [d["name"], "  ✓" if done else ("  (en curso)" if current else "")]
+		name.add_theme_color_override("font_color", Color("a5d6a7") if done else (Color("ffd54f") if current else Color.WHITE))
+		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(name)
+		if not done:
+			var b := Button.new()
+			b.text = "Pausar" if current else "Investigar"
+			b.focus_mode = Control.FOCUS_NONE
+			var target: String = "" if current else id
+			b.pressed.connect(func(): Net.send_command(SimCommands.set_research(target)))
+			head.add_child(b)
+		row.add_child(head)
+		var desc := Label.new()
+		desc.text = d.get("desc", "")
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD
+		desc.custom_minimum_size = Vector2(420, 0)
+		desc.add_theme_font_size_override("font_size", 11)
+		desc.add_theme_color_override("font_color", Color("b0bec5"))
+		row.add_child(desc)
+		var bar := ProgressBar.new()
+		bar.max_value = float(d["cost"])
+		bar.value = float(d["cost"]) if done else float(r.get("progress", {}).get(id, 0.0))
+		bar.custom_minimum_size = Vector2(420, 8)
+		bar.show_percentage = false
+		var bg := StyleBoxFlat.new()
+		bg.bg_color = Color(1, 1, 1, 0.1)
+		bg.set_corner_radius_all(3)
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color("81c784") if done else Color("ffd54f")
+		fill.set_corner_radius_all(3)
+		bar.add_theme_stylebox_override("background", bg)
+		bar.add_theme_stylebox_override("fill", fill)
+		row.add_child(bar)
+		_research_box.add_child(row)
+
+
+## Objetivos de la colonia: una guía de qué hacer, calculada con lo que ve el cliente.
+func _refresh_goals() -> void:
+	if _goals_label == null or client.map == null:
+		return
+	var alive := client.pawns.values().filter(func(p): return not p.get("dead", false)).size()
+	var built := func(def_id: String) -> int:
+		var n := 0
+		for c in client.layers.buildings:
+			var b: Dictionary = client.layers.buildings[c]
+			if b["def"] == def_id and b["built"]:
+				n += 1
+		return n
+	var r: Dictionary = client.state.get("research", {})
+	var goals := [
+		["Construir una fogata", built.call("fogata") > 0],
+		["Una cama para cada colono", alive > 0 and built.call("cama") >= alive],
+		["Juntar 10 comidas cocinadas", client.layers.count_items("comida") >= 10],
+		["Construir una mesa de investigación", built.call("mesa_investigacion") > 0],
+		["Investigar la primera tecnología", not r.get("done", []).is_empty()],
+		["Levantar una pared de piedra", built.call("pared_piedra") > 0],
+		["Sobrevivir 7 días", client.tick >= 7 * 1440],
+	]
+	var done := goals.filter(func(g): return g[1]).size()
+	var lines := ["[b]Objetivos (%d/%d)[/b]" % [done, goals.size()]]
+	var shown := 0
+	for g in goals:
+		if g[1]:
+			lines.append("[color=#81c784]✓ %s[/color]" % g[0])
+		elif shown < 2:
+			lines.append("○ %s" % g[0])
+			shown += 1
+	_goals_label.text = "\n".join(lines)
 
 
 func _toggle_possess() -> void:
@@ -633,9 +836,10 @@ func _toggle_possess() -> void:
 		_show_toast("Elegí un colono con clic izquierdo para encarnarlo")
 
 
-func _show_toast(text: String) -> void:
+func _show_toast(text: String, color := Color("ff8a80")) -> void:
 	if _toast == null:
 		return
+	_toast.add_theme_color_override("font_color", color)
 	_toast.text = text
 	var shown := text
 	get_tree().create_timer(3.0).timeout.connect(func():
@@ -647,6 +851,7 @@ func _refresh_players() -> void:
 	if _players_label == null:
 		return
 	var speed := int(client.state.get("speed", 1))
+	_pause_label.visible = speed == 0
 	for i in _speed_buttons.size():
 		_speed_buttons[i].set_pressed_no_signal(i == speed)
 	if speed > 0:
@@ -667,6 +872,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	match (event as InputEventKey).keycode:
 		KEY_E:
 			_toggle_possess()
+		KEY_F5:
+			if sim != null:
+				_save_game("%s/rapido.sav" % SAVE_DIR)
 		KEY_SPACE:
 			var speed := int(client.state.get("speed", 1))
 			Net.send_command(SimCommands.set_speed(0 if speed > 0 else _last_speed))
@@ -690,22 +898,107 @@ func _refresh_alerts() -> void:
 	_alerts_label.text = "\n".join(lines)
 
 
+## Menú principal: nombre, partida nueva, cargar una guardada, unirse a otra, salir.
 func _build_menu() -> void:
-	var host_btn := Button.new()
-	host_btn.text = "Crear partida"
-	host_btn.pressed.connect(func():
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.07, 0.09, 1.0)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(center)
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.11, 0.13, 0.16)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(24)
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(380, 0)
+	box.add_theme_constant_override("separation", 8)
+	panel.add_child(box)
+	var title := Label.new()
+	title.text = "Simworld"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 40)
+	box.add_child(title)
+	var sub := Label.new()
+	sub.text = "Una colonia, un planeta que no perdona"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_color_override("font_color", Color("90a4ae"))
+	box.add_child(sub)
+	box.add_child(HSeparator.new())
+	var name_edit := LineEdit.new()
+	name_edit.placeholder_text = "Tu nombre"
+	name_edit.text = Net.local_name if Net.local_name != "Jugador" else ""
+	box.add_child(name_edit)
+	var close_menu := func():
+		Net.local_name = name_edit.text.strip_edges() if name_edit.text.strip_edges() != "" else "Jugador"
+		layer.queue_free()
 		_menu.hide()
+	var new_btn := Button.new()
+	new_btn.text = "Partida nueva"
+	new_btn.pressed.connect(func():
+		args["kit"] = true
+		close_menu.call()
 		_start_server())
-	_menu.add_child(host_btn)
+	box.add_child(new_btn)
+	var saves := _list_saves()
+	if not saves.is_empty():
+		var lbl := Label.new()
+		lbl.text = "Cargar partida"
+		lbl.add_theme_color_override("font_color", Color("90a4ae"))
+		box.add_child(lbl)
+		for path in saves.slice(0, 5):
+			var b := Button.new()
+			b.text = String(path).get_file().get_basename().replace("_", " ")
+			b.pressed.connect(func():
+				args["load"] = path
+				close_menu.call()
+				_start_server())
+			box.add_child(b)
+	box.add_child(HSeparator.new())
+	var join_row := HBoxContainer.new()
 	var addr := LineEdit.new()
 	addr.text = "127.0.0.1"
-	_menu.add_child(addr)
+	addr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	join_row.add_child(addr)
 	var join_btn := Button.new()
 	join_btn.text = "Unirse"
 	join_btn.pressed.connect(func():
-		_menu.hide()
-		Net.join(addr.text))
-	_menu.add_child(join_btn)
+		close_menu.call()
+		var parts := addr.text.strip_edges().split(":")
+		Net.join(parts[0], int(parts[1]) if parts.size() > 1 else Net.DEFAULT_PORT))
+	join_row.add_child(join_btn)
+	box.add_child(join_row)
+	var hint := Label.new()
+	hint.text = "Para jugar con amigos: uno crea la partida y los demás se unen con su IP (puerto %d)." % Net.DEFAULT_PORT
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD
+	hint.custom_minimum_size = Vector2(380, 0)
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color("78909c"))
+	box.add_child(hint)
+	var quit_btn := Button.new()
+	quit_btn.text = "Salir"
+	quit_btn.pressed.connect(func(): get_tree().quit(0))
+	box.add_child(quit_btn)
+
+
+## Partidas guardadas, la más nueva primero.
+func _list_saves() -> Array:
+	var out := []
+	var dir := DirAccess.open(SAVE_DIR)
+	if dir == null:
+		return out
+	for f in dir.get_files():
+		if f.get_extension() == "sav":
+			out.append("%s/%s" % [SAVE_DIR, f])
+	out.sort_custom(func(a, b): return FileAccess.get_modified_time(a) > FileAccess.get_modified_time(b))
+	return out
 
 
 func _on_status_changed(text: String) -> void:
