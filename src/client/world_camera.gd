@@ -36,6 +36,11 @@ func _process(delta: float) -> void:
 		_clamp()
 
 
+func set_zoom_index(i: int) -> void:
+	_zoom_i = clampi(i, 0, ZOOMS.size() - 1)
+	zoom = Vector2.ONE * ZOOMS[_zoom_i]
+
+
 func _clamp() -> void:
 	if bounds.size != Vector2.ZERO:
 		position = position.clamp(bounds.position, bounds.end)

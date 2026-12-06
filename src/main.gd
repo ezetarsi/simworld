@@ -21,6 +21,7 @@ extends Node
 ##   --possess-first         (anfitrión) arranca encarnando al primer colono
 ##   --select-wounded        antes de la captura elige al colono más herido y centra la cámara
 ##   --predator-at=N         (anfitrión o servidor) suelta un rastrero en el tick N
+##   --zoom=N                zoom inicial de la cámara (0 = 0,5x ... 4 = 2x ... 6 = 4x)
 ##   --showcase              (anfitrión o servidor) arma al toque una base de muestra para capturas:
 ##                           cuarto de madera con puerta y camas, pared de piedra, fogata, mesa,
 ##                           almacén con objetos, órdenes y un plano a medio hacer
@@ -103,6 +104,8 @@ func _ready() -> void:
 			Log.info("main", "Captura guardada en %s (código %d)" % [path, err]))
 
 	var headless := DisplayServer.get_name() == "headless"
+	if args.has("zoom") and not headless:
+		client.map_loaded.connect(func(): view.camera.set_zoom_index(int(args["zoom"])))
 	if args.has("host"):
 		_build_ui()
 		_start_server()
