@@ -36,6 +36,7 @@ func apply_snapshot(snap: Dictionary) -> void:
 			"downed": d.get("health", {}).get("downed", false),
 			"dead": d.get("health", {}).get("dead", false),
 			"bleeding": false,
+			"ctrl": int(d.get("controller", 0)),
 			"cell": d["cell"],
 			"next": path[0] if not path.is_empty() else d["cell"],
 			"progress": float(d.get("progress", 0.0)),
@@ -68,7 +69,7 @@ func apply_tick(p_tick: int, p_state: Dictionary, pawn_changes: Array, animal_li
 		p["cell"] = ch["cell"]
 		p["next"] = ch["next"]
 		p["progress"] = ch["progress"]
-		for k in ["job", "carry", "sleeping", "downed", "dead", "bleeding"]:
+		for k in ["job", "carry", "sleeping", "downed", "dead", "bleeding", "ctrl"]:
 			if ch.has(k):
 				p[k] = ch[k]
 	if not pawn_changes.is_empty():
@@ -88,6 +89,18 @@ func apply_pawn_status(list: Array) -> void:
 func apply_world_changes(changes: Array) -> void:
 	if map != null:
 		layers.apply_changes(changes)
+
+
+## Id del colono que encarna ese jugador, o -1.
+func pawn_of(peer_id: int) -> int:
+	for id in pawns:
+		if int(pawns[id].get("ctrl", 0)) == peer_id:
+			return id
+	return -1
+
+
+func player_info(peer_id: int) -> Dictionary:
+	return state.get("players", {}).get(peer_id, {})
 
 
 func animal_position(id: int) -> Vector2:

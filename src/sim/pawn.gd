@@ -37,6 +37,9 @@ func _init() -> void:
 	health = HealthSystem.new_health()
 
 
+var controller: int = 0  # peer que lo encarna (0 = nadie, lo maneja la colonia)
+
+
 func next_cell() -> Vector2i:
 	return path[0] if not path.is_empty() else cell
 
@@ -49,7 +52,7 @@ func to_dict() -> Dictionary:
 	return {"id": id, "name": name, "bio": bio, "cell": cell, "path": Array(path), "progress": progress,
 		"job": job.duplicate(true), "carry": carry.duplicate(), "priorities": priorities.duplicate(), "forced": forced,
 		"needs": needs.duplicate(), "mood": mood, "thoughts": thoughts.duplicate(true), "memories": memories.duplicate(true),
-		"sleeping": sleeping, "bed": bed, "temp": temp, "health": health.duplicate(true), "attack_cd": attack_cd}
+		"sleeping": sleeping, "bed": bed, "temp": temp, "health": health.duplicate(true), "attack_cd": attack_cd, "controller": controller}
 
 
 static func from_dict(d: Dictionary) -> Pawn:
@@ -74,6 +77,7 @@ static func from_dict(d: Dictionary) -> Pawn:
 	p.temp = d.get("temp", 14.0)
 	p.health = d.get("health", HealthSystem.new_health())
 	p.attack_cd = d.get("attack_cd", 0)
+	p.controller = int(d.get("controller", 0))
 	return p
 
 
@@ -81,7 +85,7 @@ static func from_dict(d: Dictionary) -> Pawn:
 func to_sync() -> Dictionary:
 	return {"id": id, "cell": cell, "next": next_cell(), "progress": progress,
 		"job": JobSystem.label(job, forced), "carry": carry, "sleeping": sleeping,
-		"downed": health["downed"], "dead": health["dead"], "bleeding": HealthSystem.is_bleeding(self)}
+		"downed": health["downed"], "dead": health["dead"], "bleeding": HealthSystem.is_bleeding(self), "ctrl": controller}
 
 
 ## Estado que cambia despacio (necesidades, ánimo, prioridades). Viaja por canal

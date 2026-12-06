@@ -26,6 +26,7 @@ func _initialize() -> void:
 	_test_health()
 	_test_predator()
 	_test_defend_and_rescue()
+	_test_possession()
 	if _defs_cache:
 		_defs_cache.free()
 	print("Pruebas: %d chequeos, %d fallas" % [_checks, _failures])
@@ -675,3 +676,52 @@ func _test_defend_and_rescue() -> void:
 	_run(b, 600, func(): return not HealthSystem.is_bleeding(victim))
 	check(HealthSystem.is_alive(victim), "%s sobrevive gracias a la atención" % victim.name)
 
+
+
+func _test_possession() -> void:
+	var sim := _new_sim(11)
+	sim.add_player(1, "Eze")
+	sim.add_player(7, "Juan")
+	var a: Pawn = sim.pawns.values()[0]
+	var b: Pawn = sim.pawns.values()[1]
+	check(sim.queue_command(SimCommands.possess(a.id), 1) == "", "Eze puede encarnar a %s" % a.name)
+	sim.step()
+	check(a.controller == 1 and sim.pawn_of(1) == a, "%s queda encarnado por Eze" % a.name)
+	check(sim.queue_command(SimCommands.possess(a.id), 7) != "", "Juan no puede encarnar a un colono tomado")
+	check(sim.queue_command(SimCommands.move_pawn(a.id, a.cell + Vector2i(1, 0)), 7) != "", "Juan no puede mover al colono de Eze")
+	check(sim.queue_command(SimCommands.pawn_act(a.id, a.cell), 7) != "", "Juan no puede darle órdenes directas")
+	check(sim.queue_command(SimCommands.pawn_act(b.id, b.cell), 1) != "", "órdenes directas sólo al propio")
+	# El encarnado no toma trabajo solo aunque haya órdenes.
+	var home := a.cell
+	sim.queue_command(SimCommands.designate("harvest", Rect2i(home - Vector2i(15, 15), Vector2i(30, 30))), 1)
+	_run(sim, 200, func(): return false)
+	check(a.job.is_empty() or a.job.get("type", "") in ["eat", "sleep"], "el encarnado no se pone a trabajar solo")
+	# Orden directa sobre un árbol: lo tala.
+	var tree := Vector2i(-1, -1)
+	for r in range(1, 40):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var c := a.cell + Vector2i(dx, dy)
+				if tree == Vector2i(-1, -1) and sim.map.in_bounds(c) and sim.map.get_feature(c) == WorldMap.Feature.TREE:
+					tree = c
+	check(sim.queue_command(SimCommands.pawn_act(a.id, tree), 1) == "", "se acepta talar %s" % tree)
+	var cut := _run(sim, 1500, func(): return sim.map.get_feature(tree) == WorldMap.Feature.NONE)
+	check(cut != -1, "el encarnado tala el árbol que le marcaron")
+	# Juan encarna a otro; Eze cambia de colono y suelta el anterior.
+	sim.queue_command(SimCommands.possess(b.id), 7)
+	sim.step()
+	check(b.controller == 7, "Juan encarna a %s" % b.name)
+	var c3: Pawn = sim.pawns.values()[2]
+	sim.queue_command(SimCommands.possess(c3.id), 1)
+	sim.step()
+	check(c3.controller == 1 and a.controller == 0, "al encarnar a otro se suelta el anterior")
+	# Velocidad compartida y salida de un jugador.
+	check(sim.queue_command(SimCommands.set_speed(5), 7) != "", "velocidad fuera de rango rechazada")
+	sim.queue_command(SimCommands.set_speed(0), 7)
+	sim.apply_pending()
+	check(sim.speed == 0 and sim.state["speed"] == 0, "Juan pausa para todos")
+	sim.queue_command(SimCommands.set_speed(2), 1)
+	sim.apply_pending()
+	check(sim.speed == 2, "Eze pone x2 aunque esté en pausa")
+	sim.remove_player(7)
+	check(b.controller == 0 and not sim.players.has(7), "si Juan se va, %s vuelve a manejarse solo" % b.name)

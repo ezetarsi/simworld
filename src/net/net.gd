@@ -14,7 +14,7 @@ signal command_rejected(reason: String)
 
 const DEFAULT_PORT := 24680
 const MAX_PLAYERS := 4
-const PROTOCOL_VERSION := 5
+const PROTOCOL_VERSION := 6
 
 var players: Dictionary = {}  # peer_id -> nombre
 var local_name: String = "Jugador"

@@ -9,6 +9,10 @@ const PLACE_BUILDING := "place_building"
 const STOCKPILE := "stockpile"        # on: true agrega, false quita
 const SET_PRIORITY := "set_priority"
 const SPAWN_ANIMAL := "spawn_animal"   # herramienta de prueba: suelta un depredador en el borde
+const POSSESS := "possess"            # el jugador encarna a un colono (modo Encarnado)
+const RELEASE := "release"            # lo suelta: vuelve a manejarse solo
+const SET_SPEED := "set_speed"        # 0 = pausa, 1..3; es compartida por todos
+const PAWN_ACT := "pawn_act"          # el colono encarnado hace lo que corresponda en una celda
 
 const MAX_AREA := 2500  # celdas por orden
 
@@ -39,13 +43,61 @@ static func spawn_animal(def_id: String) -> Dictionary:
 	return {"type": SPAWN_ANIMAL, "def": def_id}
 
 
+static func possess(pawn_id: int) -> Dictionary:
+	return {"type": POSSESS, "pawn": pawn_id}
+
+
+static func release() -> Dictionary:
+	return {"type": RELEASE}
+
+
+static func set_speed(value: int) -> Dictionary:
+	return {"type": SET_SPEED, "speed": value}
+
+
+static func pawn_act(pawn_id: int, cell: Vector2i) -> Dictionary:
+	return {"type": PAWN_ACT, "pawn": pawn_id, "cell": cell}
+
+
+## Un colono encarnado por otro jugador no acepta órdenes de los demás.
+static func _locked(sim: Simulation, pawn: Pawn, peer_id: int) -> String:
+	if pawn.controller != 0 and pawn.controller != peer_id:
+		return "%s está encarnado por %s" % [pawn.name, sim.player_name(pawn.controller)]
+	return ""
+
+
 static func set_priority(pawn_id: int, work: String, value: int) -> Dictionary:
 	return {"type": SET_PRIORITY, "pawn": pawn_id, "work": work, "value": value}
 
 
 ## Devuelve "" si la orden es válida, o el motivo del rechazo.
-static func validate(sim: Simulation, cmd: Dictionary, _peer_id: int) -> String:
+static func validate(sim: Simulation, cmd: Dictionary, peer_id: int) -> String:
 	match cmd.get("type", ""):
+		POSSESS:
+			if typeof(cmd.get("pawn")) != TYPE_INT or not sim.pawns.has(cmd["pawn"]):
+				return "no existe el colono"
+			var pawn: Pawn = sim.pawns[cmd["pawn"]]
+			if not HealthSystem.is_alive(pawn):
+				return "%s está muerto" % pawn.name
+			return _locked(sim, pawn, peer_id)
+		RELEASE:
+			return ""
+		SET_SPEED:
+			if typeof(cmd.get("speed")) != TYPE_INT or cmd["speed"] < 0 or cmd["speed"] > 3:
+				return "velocidad fuera de rango"
+			return ""
+		PAWN_ACT:
+			if typeof(cmd.get("pawn")) != TYPE_INT or typeof(cmd.get("cell")) != TYPE_VECTOR2I \
+					or not sim.pawns.has(cmd["pawn"]):
+				return "orden mal formada"
+			var pawn: Pawn = sim.pawns[cmd["pawn"]]
+			if pawn.controller != peer_id:
+				return "sólo el que encarna a %s puede darle órdenes directas" % pawn.name
+			if not HealthSystem.can_act(pawn):
+				return "%s no puede moverse" % pawn.name
+			if not sim.map.in_bounds(cmd["cell"]):
+				return "fuera del mapa"
+			return ""
 		MOVE_PAWN:
 			if typeof(cmd.get("pawn")) != TYPE_INT or typeof(cmd.get("target")) != TYPE_VECTOR2I:
 				return "orden mal formada"
@@ -55,7 +107,7 @@ static func validate(sim: Simulation, cmd: Dictionary, _peer_id: int) -> String:
 				return "no se puede caminar a %s" % cmd["target"]
 			if not HealthSystem.can_act(sim.pawns[cmd["pawn"]]):
 				return "%s no puede moverse" % sim.pawns[cmd["pawn"]].name
-			return ""
+			return _locked(sim, sim.pawns[cmd["pawn"]], peer_id)
 		SPAWN_ANIMAL:
 			if typeof(cmd.get("def")) != TYPE_STRING or sim.defs.get_def("animals", cmd["def"]).is_empty():
 				return "animal desconocido"
@@ -88,7 +140,7 @@ static func validate(sim: Simulation, cmd: Dictionary, _peer_id: int) -> String:
 			var pawn: Pawn = sim.pawns[cmd["pawn"]]
 			if cmd["value"] > 0 and skill in pawn.bio.get("disabled", []):
 				return "%s no puede hacer ese trabajo" % pawn.name
-			return ""
+			return _locked(sim, pawn, peer_id)
 		_:
 			return "tipo de orden desconocido: %s" % cmd.get("type", "")
 
@@ -118,7 +170,44 @@ static func can_place_building(sim: Simulation, c: Vector2i) -> bool:
 
 
 static func apply(sim: Simulation, cmd: Dictionary) -> bool:
+	var peer: int = cmd.get("peer", 1)
 	match cmd["type"]:
+		POSSESS:
+			var pawn: Pawn = sim.pawns[cmd["pawn"]]
+			if pawn.controller != 0 and pawn.controller != peer:
+				return false  # alguien lo tomó en el mismo tick
+			if pawn.controller == peer:
+				return true
+			var prev := sim.pawn_of(peer)
+			if prev != null:
+				prev.controller = 0
+				prev.dirty = true
+			pawn.controller = peer
+			sim.jobs.cancel(sim, pawn)
+			pawn.forced = false
+			pawn.dirty = true
+			sim.layers.log_event("%s encarna a %s" % [sim.player_name(peer), pawn.name])
+			return true
+		RELEASE:
+			sim.release_peer(peer)
+			return true
+		SET_SPEED:
+			if sim.speed != cmd["speed"]:
+				sim.speed = cmd["speed"]
+				sim.state["speed"] = sim.speed
+				sim.layers.log_event("%s %s" % [sim.player_name(peer),
+					"pausó el juego" if sim.speed == 0 else "puso velocidad x%d" % sim.speed])
+			return true
+		PAWN_ACT:
+			var pawn: Pawn = sim.pawns[cmd["pawn"]]
+			if pawn.controller != peer or not HealthSystem.can_act(pawn):
+				return false
+			var c: Vector2i = cmd["cell"]
+			if sim.jobs.act_at(sim, pawn, c):
+				return true
+			if sim.pathfinder.is_walkable(c):
+				return _apply_move(sim, {"pawn": pawn.id, "target": c})
+			return false
 		MOVE_PAWN:
 			return _apply_move(sim, cmd)
 		DESIGNATE:

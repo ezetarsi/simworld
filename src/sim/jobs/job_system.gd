@@ -82,6 +82,15 @@ func tick(sim: Simulation) -> void:
 				pawn.forced = false
 				pawn.dirty = true
 			continue
+		if pawn.controller != 0:
+			# Encarnado: hace sólo lo que le manda su jugador. Si lo dejan sin
+			# comer o dormir hasta el límite, el cuerpo manda igual.
+			if pawn.job.is_empty():
+				if sim.needs.enabled and (sim.tick_count + pawn.id) % THINK_EVERY == 0:
+					_emergency(sim, pawn)
+			else:
+				_run_job(sim, pawn)
+			continue
 		if (sim.tick_count + pawn.id) % THINK_EVERY == 0 and pawn.job.get("type", "") != "defend" \
 				and (_maybe_defend(sim, pawn) or _maybe_rescue(sim, pawn)):
 			continue
@@ -131,6 +140,67 @@ static func can_fight(pawn: Pawn) -> bool:
 ## Muy lastimado (cojea o el dolor no lo deja) ya no sale a pelear.
 static func too_hurt_to_fight(pawn: Pawn) -> bool:
 	return float(pawn.health.get("move", 1.0)) < 0.4 or float(pawn.health.get("pain", 0.0)) > 0.6
+
+
+## Orden directa del jugador que encarna al colono: según lo que haya en la
+## celda tala, mina, recolecta, construye, cura, come o duerme. Devuelve false
+## si no hay nada que hacer ahí (entonces sólo camina).
+func act_at(sim: Simulation, pawn: Pawn, c: Vector2i) -> bool:
+	var job := {}
+	var feature := sim.map.get_feature(c)
+	for kind in SimCommands.FEATURE_FOR_KIND:
+		if feature == SimCommands.FEATURE_FOR_KIND[kind]:
+			if sim.layers.designations.get(c, "") != kind:
+				sim.layers.set_designation(c, kind)
+			_free_target(sim, c, pawn)
+			var stand := _stand_next_to(sim, pawn, c)
+			if not stand.is_empty():
+				var work: String = KIND_BY_WORK.find_key(kind)
+				job = {"type": "work", "work": work, "kind": kind, "target": c, "stand": stand[0],
+					"path": stand[1], "left": float(WORK_TICKS[kind])}
+	if job.is_empty() and sim.layers.is_blueprint(c):
+		var b: Dictionary = sim.layers.buildings[c]
+		var bdef: Dictionary = sim.defs.get_def("buildings", b["def"])
+		if WorldLayers.missing_materials(b, bdef).is_empty():
+			_free_target(sim, c, pawn)
+			var stand := _stand_next_to(sim, pawn, c)
+			if not stand.is_empty():
+				job = {"type": "work", "work": "construir", "kind": "build", "target": c,
+					"stand": stand[0], "path": stand[1], "left": float(bdef.get("work", 100))}
+	if job.is_empty() and not "medicina" in pawn.bio.get("disabled", []):
+		for p: Pawn in sim.pawns.values():
+			if p.cell == c and HealthSystem.needs_tending(p, sim.tick_count) and not reserved_patients.has(p.id):
+				var stand := _stand_next_to(sim, pawn, c) if p != pawn else [pawn.cell, [pawn.cell]]
+				if not stand.is_empty():
+					job = {"type": "tend", "work": "curar", "patient": p.id, "stand": stand[0],
+						"path": stand[1], "left": float(TEND_TICKS)}
+				break
+	if job.is_empty() and sim.layers.items.has(c) and not reserved_items.has(c):
+		var d: Dictionary = sim.defs.get_def("items", sim.layers.items[c]["def"])
+		if float(d.get("nutrition", 0.0)) > 0.0:
+			var go := _path_to(sim, pawn, c)
+			if not go.is_empty():
+				job = {"type": "eat", "from": c, "def": sim.layers.items[c]["def"], "stand": c, "path": go[1]}
+	if job.is_empty():
+		var b: Dictionary = sim.layers.buildings.get(c, {})
+		if not b.is_empty() and b["def"] == "cama" and b["built"] and _owner_of_bed(sim, c) in [-1, pawn.id]:
+			var go := _path_to(sim, pawn, c)
+			if not go.is_empty():
+				pawn.bed = c
+				job = {"type": "sleep", "stand": c, "bed": c, "path": go[1]}
+	if job.is_empty():
+		return false
+	cancel(sim, pawn)
+	pawn.forced = false
+	_assign(sim, pawn, job)
+	return true
+
+
+## Si otro colono tenía reservada esa celda, la suelta (el encarnado tiene prioridad).
+func _free_target(sim: Simulation, c: Vector2i, taker: Pawn) -> void:
+	var owner_id: int = reserved_targets.get(c, -1)
+	if owner_id != -1 and owner_id != taker.id and sim.pawns.has(owner_id):
+		_abort(sim, sim.pawns[owner_id])
 
 
 func _maybe_defend(sim: Simulation, pawn: Pawn) -> bool:

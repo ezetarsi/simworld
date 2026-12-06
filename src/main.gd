@@ -14,6 +14,8 @@ extends Node
 ##   --start-hour=H          hora del día al empezar (por defecto 6)
 ##   --demo                  (anfitrión o servidor) arma una colonia de ejemplo: recolectar, talar, almacén, fogata y camas
 ##   --test-predator         el cliente suelta un rastrero y espera a que muera o huya (informa heridas)
+##   --test-possess          el cliente encarna a un colono, lo hace talar un árbol y lo suelta
+##   --possess-first         (anfitrión) arranca encarnando al primer colono
 ##   --select-wounded        antes de la captura elige al colono más herido y centra la cámara
 ##   --predator-at=N         (anfitrión o servidor) suelta un rastrero en el tick N
 
@@ -40,6 +42,15 @@ var _test_pawn: int = -1
 var _test_predator_state := ""  # "" sin prueba, "esperando", "visto"
 var _alerts_label: RichTextLabel
 var _events_label: Label
+var _mode_label: Label
+var _possess_btn: Button
+var _speed_buttons: Array = []
+var _players_label: RichTextLabel
+var _toast: Label
+var _last_speed := 1
+var _pause_accum := 0.0
+var _test_possess_state := ""
+var _test_tree := Vector2i(-1, -1)
 
 
 func _ready() -> void:
@@ -60,6 +71,10 @@ func _ready() -> void:
 		client.apply_world_changes(ch)
 		_check_test_work())
 	Net.command_received.connect(_on_command_received)
+	Net.player_left.connect(func(peer_id: int):
+		if sim != null:
+			sim.remove_player(peer_id))
+	Net.command_rejected.connect(_show_toast)
 	client.pawns_changed.connect(_check_test_move)
 
 	if args.has("quit-after-seconds"):
@@ -116,7 +131,9 @@ func _start_server() -> void:
 	sim.new_game(Defs)
 	Log.info("sim", "Partida nueva con semilla %d: mapa %dx%d y %d colonos en %d ms" % [
 		seed_value, sim.map.width, sim.map.height, sim.pawns.size(), Time.get_ticks_msec() - t0])
-	clock.speed = int(args.get("speed", 1))
+	sim.speed = clampi(int(args.get("speed", 1)), 0, 3)
+	sim.state["speed"] = sim.speed
+	clock.speed = maxi(sim.speed, 1)
 	sim.movement.pawn_arrived.connect(func(p: Pawn):
 		if p.forced:
 			Log.info("sim", "%s llegó a %s" % [p.name, p.cell]))
@@ -138,17 +155,31 @@ func _start_server() -> void:
 		return
 	if view != null or _status_label != null:
 		# Anfitrión con pantalla: se ve a sí mismo como un cliente más.
+		sim.add_player(1, Net.local_name)
 		client.apply_snapshot(sim.snapshot())
 		sim.collect_world_changes()
 		if args.has("test-work"):
 			_start_test_work()
 		if args.has("show-work"):
 			_work_panel.show()
+		if args.has("possess-first"):
+			Net.send_command(SimCommands.possess(sim.pawns.keys()[0]))
+		if args.has("test-possess"):
+			_start_test_possess()
 
 
 func _process(delta: float) -> void:
 	if sim == null:
 		return
+	if sim.speed == 0:
+		# Pausa compartida: no avanza el tiempo pero se atienden órdenes y se sincroniza.
+		_pause_accum += delta
+		if _pause_accum >= 0.1:
+			_pause_accum = 0.0
+			sim.apply_pending()
+			_sync(false)
+		return
+	clock.speed = sim.speed
 	for i in clock.advance(delta):
 		sim.step()
 		_after_tick()
@@ -160,20 +191,7 @@ func _after_tick() -> void:
 		Log.info("sim", "tick %d | %s | jugadores %d" % [
 			t, TimeOfDaySystem.format_time(sim.state), Net.players.size()])
 	if t % SYNC_EVERY_TICKS == 0:
-		var world := sim.collect_world_changes()
-		if not world.is_empty():
-			Net.broadcast_world_changes(world)
-			client.apply_world_changes(world)
-			_check_test_work()
-		if t % FULL_SYNC_EVERY_TICKS == 0:
-			var status := sim.collect_pawn_status()
-			Net.broadcast_pawn_status(status)
-			client.apply_pawn_status(status)
-		var changes := sim.collect_pawn_changes(t % FULL_SYNC_EVERY_TICKS == 0)
-		var animals := sim.animals.collect_sync()
-		Net.broadcast_tick(t, sim.state, changes, animals)
-		client.apply_tick(t, sim.state, changes, animals)
-		_show_time(sim.state)
+		_sync(t % FULL_SYNC_EVERY_TICKS == 0)
 	if args.has("predator-at") and t == int(args["predator-at"]):
 		Log.info("main", "Suelto un rastrero (--predator-at)")
 		sim.queue_command(SimCommands.spawn_animal("rastrero"), 1)
@@ -182,8 +200,27 @@ func _after_tick() -> void:
 		get_tree().quit(0)
 
 
-func _on_player_joined(peer_id: int, _player_name: String) -> void:
+func _sync(full: bool) -> void:
+	var t := sim.tick_count
+	var world := sim.collect_world_changes()
+	if not world.is_empty():
+		Net.broadcast_world_changes(world)
+		client.apply_world_changes(world)
+		_check_test_work()
+	if full:
+		var status := sim.collect_pawn_status()
+		Net.broadcast_pawn_status(status)
+		client.apply_pawn_status(status)
+	var changes := sim.collect_pawn_changes(full)
+	var animals := sim.animals.collect_sync()
+	Net.broadcast_tick(t, sim.state, changes, animals)
+	client.apply_tick(t, sim.state, changes, animals)
+	_show_time(sim.state)
+
+
+func _on_player_joined(peer_id: int, player_name: String) -> void:
 	if sim != null:
+		sim.add_player(peer_id, player_name)
 		Net.send_snapshot(peer_id, sim.snapshot())
 
 
@@ -201,6 +238,8 @@ func _on_command_received(peer_id: int, cmd: Dictionary) -> void:
 # --- Cliente ---
 
 func _on_snapshot_received(snap: Dictionary) -> void:
+	if view != null:
+		view.my_peer = multiplayer.get_unique_id()
 	client.apply_snapshot(snap)
 	Log.info("cliente", "Mapa %dx%d y %d colonos recibidos" % [
 		client.map.width if client.map else 0, client.map.height if client.map else 0, client.pawns.size()])
@@ -208,6 +247,8 @@ func _on_snapshot_received(snap: Dictionary) -> void:
 		_start_test_move()
 	if args.has("test-work"):
 		_start_test_work()
+	if args.has("test-possess"):
+		_start_test_possess()
 	if args.has("test-predator"):
 		_test_predator_state = "esperando"
 		Log.info("prueba", "Suelto un rastrero")
@@ -217,6 +258,7 @@ func _on_snapshot_received(snap: Dictionary) -> void:
 func _on_tick_received(tick_count: int, state: Dictionary, pawn_changes: Array, animals: Array) -> void:
 	client.apply_tick(tick_count, state, pawn_changes, animals)
 	_check_test_predator()
+	_check_test_possess()
 	_show_time(state)
 	if tick_count % LOG_EVERY_TICKS == 0:
 		Log.info("cliente", "tick %d recibido | %s" % [tick_count, TimeOfDaySystem.format_time(state)])
@@ -300,6 +342,41 @@ func _check_test_work() -> void:
 	get_tree().quit(0)
 
 
+func _start_test_possess() -> void:
+	var id: int = client.pawns.keys()[0]
+	var home: Vector2i = client.pawns[id]["cell"]
+	for r in range(1, 40):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var c := home + Vector2i(dx, dy)
+				if _test_tree == Vector2i(-1, -1) and maxi(absi(dx), absi(dy)) == r and client.map.in_bounds(c) \
+						and client.map.get_feature(c) == WorldMap.Feature.TREE:
+					_test_tree = c
+	Log.info("prueba", "Encarno a %s y le hago talar %s" % [client.pawns[id]["name"], _test_tree])
+	Net.send_command(SimCommands.possess(id))
+	_test_possess_state = "encarnando"
+
+
+func _check_test_possess() -> void:
+	match _test_possess_state:
+		"encarnando":
+			var mine := client.pawn_of(multiplayer.get_unique_id())
+			if mine != -1:
+				Log.info("prueba", "Encarnado: %s" % client.pawns[mine]["name"])
+				Net.send_command(SimCommands.pawn_act(mine, _test_tree))
+				_test_possess_state = "talando"
+		"talando":
+			if client.map.get_feature(_test_tree) == WorldMap.Feature.NONE:
+				Log.info("prueba", "Árbol talado por el colono encarnado (tick %d)" % client.tick)
+				Net.send_command(SimCommands.release())
+				_test_possess_state = "soltando"
+		"soltando":
+			if client.pawn_of(multiplayer.get_unique_id()) == -1:
+				Log.info("prueba", "OK: encarnar, talar y soltar funcionan (tick %d)" % client.tick)
+				_test_possess_state = ""
+				get_tree().quit(0)
+
+
 func _check_test_predator() -> void:
 	if _test_predator_state == "":
 		return
@@ -336,6 +413,10 @@ func _select_most_wounded() -> void:
 
 
 func _on_quit_timer() -> void:
+	if _test_possess_state != "":
+		Log.error("prueba", "FALLA: la prueba de encarnar quedó en '%s'" % _test_possess_state)
+		get_tree().quit(2)
+		return
 	if _test_predator_state != "":
 		Log.error("prueba", "FALLA: el rastrero sigue (estado %s)" % _test_predator_state)
 		get_tree().quit(2)
@@ -372,7 +453,7 @@ func _build_ui() -> void:
 	_hover_label = Label.new()
 	box.add_child(_hover_label)
 	var help := Label.new()
-	help.text = "WASD: cámara · Rueda: zoom · Clic izq.: elegir · Clic der.: mandar · Herramientas: arrastrar para marcar, Esc o clic der. para salir"
+	help.text = "WASD: cámara (encarnado: caminar) · Rueda: zoom · Clic izq.: elegir · Clic der.: mandar / actuar · E: encarnar o soltar · Espacio: pausa · 1-3: velocidad"
 	help.add_theme_font_size_override("font_size", 12)
 	box.add_child(help)
 	for l in [_status_label, _time_label, _hover_label, help]:
@@ -394,11 +475,13 @@ func _build_ui() -> void:
 	view.selection_changed.connect(func(id: int):
 		_sheet.show_colonist(client.pawns.get(id, {})))
 	_build_alerts(layer)
+	_build_modes(layer)
 	var refresh := Timer.new()
 	refresh.wait_time = 0.5
 	refresh.autostart = true
 	refresh.timeout.connect(func():
 		_refresh_alerts()
+		_refresh_players()
 		if view.selected_id != -1 and _sheet.visible:
 			_sheet.show_colonist(client.pawns.get(view.selected_id, {})))
 	add_child(refresh)
@@ -477,6 +560,118 @@ func _build_alerts(layer: CanvasLayer) -> void:
 	_alerts_label.add_theme_constant_override("outline_size", 4)
 	box.add_child(_alerts_label)
 	client.layers.event_logged.connect(func(_t: String): _refresh_alerts())
+
+
+## Modo (Supervisor / Encarnado), velocidad compartida y lista de jugadores, arriba al centro.
+func _build_modes(layer: CanvasLayer) -> void:
+	var top := VBoxContainer.new()
+	top.anchor_left = 0.5
+	top.anchor_right = 0.5
+	top.offset_left = -230
+	top.offset_right = 230
+	top.offset_top = 8
+	top.alignment = BoxContainer.ALIGNMENT_BEGIN
+	layer.add_child(top)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 4)
+	top.add_child(row)
+	_mode_label = Label.new()
+	_mode_label.text = "Supervisor"
+	_mode_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_mode_label.add_theme_constant_override("outline_size", 4)
+	row.add_child(_mode_label)
+	_possess_btn = Button.new()
+	_possess_btn.text = "Encarnar (E)"
+	_possess_btn.focus_mode = Control.FOCUS_NONE
+	_possess_btn.pressed.connect(_toggle_possess)
+	row.add_child(_possess_btn)
+	var sep := VSeparator.new()
+	row.add_child(sep)
+	for i in 4:
+		var b := Button.new()
+		b.text = ["II", "x1", "x2", "x3"][i]
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = "Pausa (Espacio)" if i == 0 else "Velocidad %d (tecla %d)" % [i, i]
+		var v := i
+		b.pressed.connect(func(): Net.send_command(SimCommands.set_speed(v)))
+		row.add_child(b)
+		_speed_buttons.append(b)
+	_players_label = RichTextLabel.new()
+	_players_label.bbcode_enabled = true
+	_players_label.fit_content = true
+	_players_label.scroll_active = false
+	_players_label.custom_minimum_size = Vector2(460, 0)
+	_players_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_players_label.add_theme_font_size_override("normal_font_size", 13)
+	_players_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_players_label.add_theme_constant_override("outline_size", 4)
+	top.add_child(_players_label)
+	_toast = Label.new()
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.add_theme_color_override("font_color", Color("ff8a80"))
+	_toast.add_theme_color_override("font_outline_color", Color.BLACK)
+	_toast.add_theme_constant_override("outline_size", 4)
+	top.add_child(_toast)
+	view.possessed_changed.connect(func(id: int):
+		if id == -1:
+			_mode_label.text = "Supervisor"
+			_possess_btn.text = "Encarnar (E)"
+		else:
+			_mode_label.text = "Encarnado: %s" % client.pawns[id]["name"]
+			_possess_btn.text = "Soltar (E)"
+		_refresh_players())
+
+
+func _toggle_possess() -> void:
+	if view.possessed_id != -1:
+		Net.send_command(SimCommands.release())
+	elif view.selected_id != -1:
+		Net.send_command(SimCommands.possess(view.selected_id))
+	else:
+		_show_toast("Elegí un colono con clic izquierdo para encarnarlo")
+
+
+func _show_toast(text: String) -> void:
+	if _toast == null:
+		return
+	_toast.text = text
+	var shown := text
+	get_tree().create_timer(3.0).timeout.connect(func():
+		if _toast.text == shown:
+			_toast.text = "")
+
+
+func _refresh_players() -> void:
+	if _players_label == null:
+		return
+	var speed := int(client.state.get("speed", 1))
+	for i in _speed_buttons.size():
+		_speed_buttons[i].set_pressed_no_signal(i == speed)
+	if speed > 0:
+		_last_speed = speed
+	var parts := []
+	var players: Dictionary = client.state.get("players", {})
+	for peer in players:
+		var info: Dictionary = players[peer]
+		var id := client.pawn_of(int(peer))
+		var who := " (%s)" % client.pawns[id]["name"] if id != -1 else " (supervisa)"
+		parts.append("[color=#%s]%s[/color]%s" % [info["color"], info["name"], who])
+	_players_label.text = "[center]%s[/center]" % " · ".join(parts)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if view == null or not event.pressed or (event as InputEventKey).echo:
+		return
+	match (event as InputEventKey).keycode:
+		KEY_E:
+			_toggle_possess()
+		KEY_SPACE:
+			var speed := int(client.state.get("speed", 1))
+			Net.send_command(SimCommands.set_speed(0 if speed > 0 else _last_speed))
+		KEY_1, KEY_2, KEY_3:
+			Net.send_command(SimCommands.set_speed((event as InputEventKey).keycode - KEY_0))
 
 
 func _refresh_alerts() -> void:

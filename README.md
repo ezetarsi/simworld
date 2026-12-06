@@ -43,6 +43,13 @@ Barra de herramientas (abajo): Talar, Minar, Recolectar, Cancelar, Almacén, Qui
 
 Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién se desangra, quién está caído, quién murió). La ficha del colono tiene una sección Salud con cada herida, su tratamiento e infección, la sangre perdida, el dolor y las capacidades.
 
+## Modos de control
+
+- **Supervisor** (por defecto): manejás la colonia con órdenes de área y prioridades, y podés mandar a cualquier colono que no esté encarnado.
+- **Encarnado**: elegí un colono y apretá E (o "Encarnar"). La cámara lo sigue, WASD lo hace caminar y el clic derecho hace lo que corresponda en esa celda: talar, minar, recolectar, construir un plano, curar a un herido, comer o dormir en una cama; si no hay nada, camina. No toma trabajo solo, salvo comer o dormir si llega al límite. E de nuevo lo suelta.
+- En cooperativo se mezclan: cada jugador puede encarnar a un colono distinto (anillo y nombre en su color) o supervisar. Un colono encarnado sólo obedece a su jugador. Si alguien se va, su colono vuelve a manejarse solo.
+- La velocidad es compartida: cualquiera puede pausar (Espacio) o elegir x1, x2, x3 (teclas 1 a 3), y se avisa quién la cambió. En pausa se pueden seguir dando órdenes.
+
 ## Salud y combate
 
 - Cada herida (corte, contusión, fractura) cae en una parte del cuerpo. Los cortes sangran; perder mucha sangre o tener mucho dolor deja al colono caído, y si pierde toda la sangre o se destruye la cabeza o el torso, muere.
@@ -61,6 +68,9 @@ Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién s
 - `--start-hour=H`: hora del día al empezar (por defecto 6).
 - `--test-predator` (cliente): suelta un rastrero y cierra con 0 cuando ya no está (muerto o huido), informando heridas y sucesos.
 - `--predator-at=N` (servidor o anfitrión): suelta un rastrero en el tick N.
+- `--test-possess` (cliente o anfitrión): encarna a un colono, le hace talar un árbol y lo suelta; cierra con 0 si todo anduvo.
+- `--possess-first` (anfitrión): arranca encarnando al primer colono.
+- `--name=Nombre`: nombre del jugador (se ve en el colono que encarna).
 - `--select-wounded`: antes de la captura elige al colono más herido y le centra la cámara.
 - `--demo` (anfitrión o servidor): arma una colonia de ejemplo con recolección, tala, almacén, fogata y camas.
 

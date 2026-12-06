@@ -23,6 +23,10 @@ var health := HealthSystem.new()
 var animals := AnimalSystem.new()
 var layers: WorldLayers
 var defs  # base de definiciones (Defs en el juego)
+var speed: int = 1  # velocidad compartida (0 = pausa); la elige cualquier jugador
+var players: Dictionary = {}  # peer -> {"name", "color"}: para mostrar quién encarna a quién
+
+const PLAYER_COLORS := ["4fc3f7", "ffb74d", "81c784", "f06292", "ba68c8", "fff176"]
 
 var _rngs: Dictionary = {}
 var _next_pawn_id: int = 1
@@ -69,6 +73,8 @@ func new_game(p_defs, size: Vector2i = DEFAULT_MAP_SIZE) -> void:
 		if tick_count - int(_downed_logged.get(p.id, -100000)) > DOWNED_NOTICE_GAP:
 			layers.log_event("%s cayó y no puede levantarse" % p.name)
 		_downed_logged[p.id] = tick_count)
+	state["speed"] = speed
+	state["players"] = players.duplicate(true)
 	var gen := ColonistGen.new(defs, rng("colonists"))
 	for cell in find_spawn_cells(STARTING_PAWNS):
 		spawn_pawn(gen.generate(), cell)
@@ -108,15 +114,60 @@ func find_spawn_cells(count: int) -> Array[Vector2i]:
 func queue_command(cmd: Dictionary, peer_id: int) -> String:
 	var reason := SimCommands.validate(self, cmd, peer_id)
 	if reason == "":
+		cmd["peer"] = peer_id
 		_pending_commands.append(cmd)
 	return reason
 
 
+func add_player(peer_id: int, player_name: String) -> void:
+	var used := players.values().map(func(p): return p["color"])
+	var color: String = PLAYER_COLORS[players.size() % PLAYER_COLORS.size()]
+	for c in PLAYER_COLORS:
+		if not c in used:
+			color = c
+			break
+	players[peer_id] = {"name": player_name, "color": color}
+	state["players"] = players.duplicate(true)
+
+
+func remove_player(peer_id: int) -> void:
+	release_peer(peer_id)
+	players.erase(peer_id)
+	state["players"] = players.duplicate(true)
+
+
+func player_name(peer_id: int) -> String:
+	return String(players.get(peer_id, {}).get("name", "Jugador %d" % peer_id))
+
+
+## Devuelve el colono que encarna ese jugador, o null.
+func pawn_of(peer_id: int) -> Pawn:
+	for p: Pawn in pawns.values():
+		if p.controller == peer_id:
+			return p
+	return null
+
+
+func release_peer(peer_id: int) -> void:
+	var p := pawn_of(peer_id)
+	if p != null:
+		p.controller = 0
+		p.dirty = true
+		layers.log_event("%s vuelve a manejarse solo" % p.name)
+
+
+## En pausa no corre el tiempo, pero las órdenes se aplican igual (así se
+## puede despausar, encarnar o marcar trabajo con el juego quieto).
+func apply_pending() -> void:
+	var cmds := _pending_commands.duplicate()
+	_pending_commands.clear()
+	for cmd in cmds:
+		SimCommands.apply(self, cmd)
+
+
 func step() -> void:
 	tick_count += 1
-	for cmd in _pending_commands:
-		SimCommands.apply(self, cmd)
-	_pending_commands.clear()
+	apply_pending()
 	for system in systems:
 		system.tick(self)
 	ticked.emit(tick_count)
@@ -153,7 +204,8 @@ func snapshot() -> Dictionary:
 	for pawn: Pawn in pawns.values():
 		pawn_list.append(pawn.to_dict())
 	return {
-		"version": 6,
+		"version": 7,
+		"speed": speed,
 		"seed": world_seed,
 		"tick": tick_count,
 		"start_minute": start_minute,

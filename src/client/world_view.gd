@@ -7,6 +7,7 @@ extends Node2D
 signal hovered_cell_changed(cell: Vector2i)
 signal selection_changed(pawn_id: int)
 signal tool_changed(tool: String)
+signal possessed_changed(pawn_id: int)  # -1 = modo Supervisor
 
 const TOOL_SELECT := "select"
 ## herramienta -> [tipo de orden, parámetro, color de vista previa]
@@ -41,6 +42,9 @@ var _drag_start := Vector2i(-1, -1)
 var _night: CanvasModulate
 var _lights: Dictionary = {}  # celda de fogata -> PointLight2D
 var _light_texture: GradientTexture2D
+var my_peer: int = 1
+var possessed_id: int = -1
+var _walk_cooldown := 0.0
 
 
 func setup(p_client: ClientState) -> void:
@@ -179,6 +183,17 @@ func _on_pawns_changed() -> void:
 		view.set_sleeping(client.pawns[id].get("sleeping", false))
 		var pd: Dictionary = client.pawns[id]
 		view.set_health(pd.get("downed", false), pd.get("dead", false), pd.get("bleeding", false))
+		var ctrl := int(pd.get("ctrl", 0))
+		var info := client.player_info(ctrl) if ctrl != 0 else {}
+		view.set_controller(String(info.get("name", "Jugador" if ctrl != 0 else "")),
+			Color(String(info.get("color", "ffffff"))))
+	var mine := client.pawn_of(my_peer)
+	if mine != possessed_id:
+		possessed_id = mine
+		camera.follow = _pawn_views.get(mine) if mine != -1 else null
+		if mine != -1:
+			_select(mine)
+		possessed_changed.emit(mine)
 
 
 func _on_animals_changed() -> void:
@@ -212,6 +227,7 @@ func _process(_delta: float) -> void:
 	if client == null or client.map == null:
 		return
 	_night.color = daylight(client.state.get("minute_of_day", 720))
+	_walk_input(_delta)
 	for l in _lights.values():
 		l.energy = 1.0 + 0.12 * sin(Time.get_ticks_msec() / 90.0 + l.position.x)
 	var c := world_to_cell(get_global_mouse_position())
@@ -222,6 +238,36 @@ func _process(_delta: float) -> void:
 			overlay.drag_rect = _rect_between(_drag_start, c)
 			overlay.drag_color = TOOLS[tool][2]
 			overlay.queue_redraw()
+
+
+## Modo Encarnado: WASD camina con el colono propio, de a pasos cortos.
+func _walk_input(delta: float) -> void:
+	_walk_cooldown -= delta
+	if possessed_id == -1 or _walk_cooldown > 0 or not client.pawns.has(possessed_id):
+		return
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	var dir := Vector2i.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		dir.x -= 1
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		dir.x += 1
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		dir.y -= 1
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		dir.y += 1
+	if dir == Vector2i.ZERO:
+		return
+	var p: Dictionary = client.pawns[possessed_id]
+	var from: Vector2i = p["next"]
+	# Apuntamos un par de celdas adelante para que camine sin cortes; si está tapado, una.
+	for steps in [3, 2, 1]:
+		var to: Vector2i = from + dir * steps
+		if client.map.in_bounds(to) and client.map.is_passable(to):
+			Net.send_command(SimCommands.move_pawn(possessed_id, to))
+			_walk_cooldown = 0.18
+			return
+	_walk_cooldown = 0.18
 
 
 func _rect_between(a: Vector2i, b: Vector2i) -> Rect2i:
@@ -285,5 +331,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				best_d = d
 		if best != -1:
 			_select(best)
+	elif mb.button_index == MOUSE_BUTTON_RIGHT and possessed_id != -1:
+		# Encarnado: clic derecho hace lo que corresponda ahí (talar, comer, curar...) o camina.
+		Net.send_command(SimCommands.pawn_act(possessed_id, world_to_cell(mouse)))
 	elif mb.button_index == MOUSE_BUTTON_RIGHT and selected_id != -1:
 		Net.send_command(SimCommands.move_pawn(selected_id, world_to_cell(mouse)))

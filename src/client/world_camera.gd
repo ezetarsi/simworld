@@ -8,9 +8,13 @@ const ZOOM_MAX := 3.0
 const ZOOM_STEP := 1.15
 
 var _dragging := false
+var follow: Node2D = null  # en modo Encarnado sigue al colono y WASD mueve al colono
 
 
 func _process(delta: float) -> void:
+	if follow != null and is_instance_valid(follow):
+		position = position.lerp(follow.position, minf(1.0, delta * 6.0))
+		return
 	var dir := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		dir.x -= 1

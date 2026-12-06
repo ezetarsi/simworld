@@ -22,6 +22,8 @@ var _sleeping := false
 var _downed := false
 var _dead := false
 var _bleeding := false
+var _owner_color := Color(0, 0, 0, 0)  # color del jugador que lo encarna
+var _base_name := ""
 
 
 func setup(id: int, pawn_name: String, world_pos: Vector2) -> void:
@@ -30,6 +32,7 @@ func setup(id: int, pawn_name: String, world_pos: Vector2) -> void:
 	target = world_pos
 	_label = Label.new()
 	_label.text = pawn_name
+	_base_name = pawn_name
 	_label.position = Vector2(-40, -34)
 	_label.size = Vector2(80, 16)
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -59,6 +62,19 @@ func set_health(downed: bool, dead: bool, bleeding: bool) -> void:
 		queue_redraw()
 
 
+## Muestra quién lo encarna: anillo y nombre del jugador en su color.
+func set_controller(player_name: String, color: Color) -> void:
+	var c := color if player_name != "" else Color(0, 0, 0, 0)
+	if c == _owner_color and (player_name == "" or _label.text.ends_with("(%s)" % player_name)):
+		return
+	_owner_color = c
+	_label.text = _base_name if player_name == "" else "%s (%s)" % [_base_name, player_name]
+	_label.position = Vector2(-60, -34)
+	_label.size = Vector2(120, 16)
+	_label.add_theme_color_override("font_color", color if player_name != "" else Color.WHITE)
+	queue_redraw()
+
+
 func set_sleeping(v: bool) -> void:
 	if v != _sleeping:
 		_sleeping = v
@@ -81,6 +97,8 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var color: Color = COLORS[pawn_id % COLORS.size()]
+	if _owner_color.a > 0:
+		draw_arc(Vector2.ZERO, 17, 0, TAU, 32, _owner_color, 3.0)
 	if selected:
 		draw_arc(Vector2.ZERO, 14, 0, TAU, 32, Color.WHITE, 2.0)
 	if _dead or _downed:
