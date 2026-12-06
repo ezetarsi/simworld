@@ -6,11 +6,13 @@ signal status_changed(text: String)
 signal player_joined(peer_id: int, player_name: String)
 signal player_left(peer_id: int)
 signal snapshot_received(snapshot: Dictionary)
-signal tick_received(tick_count: int, state: Dictionary)
+signal tick_received(tick_count: int, state: Dictionary, pawn_changes: Array)
+signal command_received(peer_id: int, cmd: Dictionary)
+signal command_rejected(reason: String)
 
 const DEFAULT_PORT := 24680
 const MAX_PLAYERS := 4
-const PROTOCOL_VERSION := 1
+const PROTOCOL_VERSION := 2
 
 var players: Dictionary = {}  # peer_id -> nombre
 var local_name: String = "Jugador"
@@ -63,10 +65,16 @@ func send_snapshot(peer_id: int, snapshot: Dictionary) -> void:
 	_receive_snapshot.rpc_id(peer_id, snapshot)
 
 
-func broadcast_tick(tick_count: int, state: Dictionary) -> void:
-	if players.is_empty():
-		return
-	_receive_tick.rpc(tick_count, state)
+func broadcast_tick(tick_count: int, state: Dictionary, pawn_changes: Array) -> void:
+	for peer_id in players:
+		_receive_tick.rpc_id(peer_id, tick_count, state, pawn_changes)
+
+
+func reject_command(peer_id: int, reason: String) -> void:
+	if peer_id == 1:
+		command_rejected.emit(reason)
+	else:
+		_command_rejected.rpc_id(peer_id, reason)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -76,11 +84,35 @@ func _receive_snapshot(snapshot: Dictionary) -> void:
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")
-func _receive_tick(tick_count: int, state: Dictionary) -> void:
-	tick_received.emit(tick_count, state)
+func _receive_tick(tick_count: int, state: Dictionary, pawn_changes: Array) -> void:
+	tick_received.emit(tick_count, state, pawn_changes)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _command_rejected(reason: String) -> void:
+	Log.warn("net", "El servidor rechazó la orden: " + reason)
+	command_rejected.emit(reason)
 
 
 # --- Del cliente al servidor ---
+
+## Manda una orden al servidor. En el anfitrión se procesa directo.
+func send_command(cmd: Dictionary) -> void:
+	if is_server():
+		command_received.emit(1, cmd)
+	elif is_online():
+		_submit_command.rpc_id(1, cmd)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _submit_command(cmd: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	command_received.emit(sender, cmd)
+
 
 @rpc("any_peer", "call_remote", "reliable")
 func _hello(player_name: String, protocol: int) -> void:

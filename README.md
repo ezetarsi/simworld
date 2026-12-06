@@ -9,6 +9,8 @@ Documento de diseño: https://claude.ai/artifact/5h5CcEmonQyaj6Wv1PEDF5
 | Carpeta | Qué hay |
 | --- | --- |
 | `src/sim` | Simulación pura: reloj de tick fijo (20 ticks/s a x1), sistemas, aleatoriedad por semilla. Sin nodos visuales. |
+| `src/sim/world` | Mapa de tiles y su generación por semilla. |
+| `src/client` | Lo que ve cada jugador: copia del estado, mapa, colonos y cámara. |
 | `src/data` | Carga de definiciones (`Defs`). |
 | `src/net` | Red (`Net`): servidor autoritativo sobre ENet. |
 | `src/core` | Utilidades (`Log`). |
@@ -33,7 +35,15 @@ godot --path . -- --connect=127.0.0.1 --name=Eze
 godot --path . -- --host
 ```
 
-Para pruebas automáticas: `--quit-after-ticks=N` (servidor) y `--quit-after-seconds=N` (cualquiera) cierran solos.
+## Controles
+
+WASD o flechas: mover cámara · Rueda: zoom · Botón del medio: arrastrar · Clic izquierdo: elegir colono · Clic derecho: mandarlo a esa celda.
+
+## Pruebas automáticas
+
+- `--quit-after-ticks=N` (servidor) y `--quit-after-seconds=N` (cualquiera) cierran solos.
+- `--test-move` (cliente): manda a un colono a una celda cercana y cierra con código 0 cuando llega, o 2 si no llegó a tiempo.
+- `--screenshot=ruta.png`: guarda una captura a los 3 segundos.
 
 Los logs quedan en la consola y en `user://logs/godot.log`
 (en Windows: `%APPDATA%\Godot\app_userdata\Simworld\logs`).
