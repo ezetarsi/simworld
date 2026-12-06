@@ -35,6 +35,16 @@ godot --path . -- --connect=127.0.0.1 --name=Eze
 godot --path . -- --host
 ```
 
+## Build para Windows
+
+Hace falta tener instaladas las plantillas de exportación de Godot 4.7.2 (en `%APPDATA%\Godot\export_templates\4.7.2.stable`). Después:
+
+```
+godot --headless --path . --export-release "Windows Desktop" build/windows/Simworld.exe
+```
+
+Queda `Simworld.exe` (con todo adentro) y `Simworld.console.exe`, que abre además una consola con el log. Para jugar con amigos, abrí el puerto 24680 UDP en el router de quien crea la partida (o usen una VPN tipo Tailscale/ZeroTier).
+
 ## Controles
 
 WASD o flechas: mover cámara · Rueda: zoom · Botón del medio: arrastrar · Clic izquierdo: elegir colono · Clic derecho: mandarlo a esa celda.

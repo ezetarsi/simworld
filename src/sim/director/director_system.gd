@@ -70,13 +70,21 @@ func pick(sim: Simulation, rng: RandomNumberGenerator) -> String:
 		if id == "ola_frio" and cold_until != -1:
 			continue
 		options.append(id)
-		total += EVENTS[id]["weight"]
+		total += _weight(sim, id)
 	var roll := rng.randf() * total
 	for id in options:
-		roll -= EVENTS[id]["weight"]
+		roll -= _weight(sim, id)
 		if roll <= 0.0:
 			return id
 	return options[-1] if not options.is_empty() else ""
+
+
+## Con la colonia ya grande llegan menos errantes.
+func _weight(sim: Simulation, id: String) -> float:
+	var w: float = EVENTS[id]["weight"]
+	if id == "errante" and sim.pawns.size() >= 5:
+		w *= 0.35
+	return w
 
 
 func fire(sim: Simulation, id: String) -> bool:
