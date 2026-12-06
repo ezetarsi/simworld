@@ -52,10 +52,20 @@ func apply_tick(p_tick: int, p_state: Dictionary, pawn_changes: Array) -> void:
 		p["cell"] = ch["cell"]
 		p["next"] = ch["next"]
 		p["progress"] = ch["progress"]
-		for k in ["job", "carry", "priorities", "needs", "mood", "thoughts", "sleeping", "temp"]:
+		for k in ["job", "carry", "sleeping"]:
 			if ch.has(k):
 				p[k] = ch[k]
 	if not pawn_changes.is_empty():
+		pawns_changed.emit()
+
+
+func apply_pawn_status(list: Array) -> void:
+	for st in list:
+		var p: Dictionary = pawns.get(int(st["id"]), {})
+		for k in st:
+			if k != "id" and not p.is_empty():
+				p[k] = st[k]
+	if not list.is_empty():
 		pawns_changed.emit()
 
 

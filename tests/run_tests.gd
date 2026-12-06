@@ -440,6 +440,10 @@ func _test_jobs_replicate_and_determinism() -> void:
 	check(same_pawns, "misma semilla y mismas órdenes: mismos colonos")
 	check(client.layers.serialize() == a.layers.serialize(), "el cliente tiene el mismo mundo que el servidor")
 	check(client.map.features == a.map.features and client.map.blocked == a.map.blocked, "el cliente ve los árboles talados y las paredes")
+	client.apply_pawn_status(a.collect_pawn_status())
+	check(client.pawns[1]["needs"]["food"] == snappedf(a.pawns[1].needs["food"], 0.01), "el cliente recibe las necesidades")
+	var packet := var_to_bytes([a.tick_count, a.state, a.collect_pawn_changes(true)])
+	check(packet.size() < 1200, "el paquete de cada tick entra en un MTU (%d bytes)" % packet.size())
 
 
 func _test_needs() -> void:

@@ -49,6 +49,7 @@ func _ready() -> void:
 	Net.status_changed.connect(_on_status_changed)
 	Net.snapshot_received.connect(_on_snapshot_received)
 	Net.tick_received.connect(_on_tick_received)
+	Net.pawn_status_received.connect(client.apply_pawn_status)
 	Net.world_changes_received.connect(func(ch: Array):
 		client.apply_world_changes(ch)
 		_check_test_work())
@@ -156,6 +157,10 @@ func _after_tick() -> void:
 			Net.broadcast_world_changes(world)
 			client.apply_world_changes(world)
 			_check_test_work()
+		if t % FULL_SYNC_EVERY_TICKS == 0:
+			var status := sim.collect_pawn_status()
+			Net.broadcast_pawn_status(status)
+			client.apply_pawn_status(status)
 		var changes := sim.collect_pawn_changes(t % FULL_SYNC_EVERY_TICKS == 0)
 		Net.broadcast_tick(t, sim.state, changes)
 		client.apply_tick(t, sim.state, changes)

@@ -125,6 +125,13 @@ func collect_world_changes() -> Array:
 	return layers.take_changes() if layers else []
 
 
+func collect_pawn_status() -> Array:
+	var out := []
+	for pawn: Pawn in pawns.values():
+		out.append(pawn.to_status())
+	return out
+
+
 func snapshot() -> Dictionary:
 	## Foto completa para guardado y para jugadores que entran a mitad de partida.
 	var pawn_list := []

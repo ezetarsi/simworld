@@ -75,6 +75,12 @@ static func from_dict(d: Dictionary) -> Pawn:
 ## Lo mínimo que necesita un cliente para dibujarlo.
 func to_sync() -> Dictionary:
 	return {"id": id, "cell": cell, "next": next_cell(), "progress": progress,
-		"job": JobSystem.label(job, forced), "carry": carry, "priorities": priorities,
+		"job": JobSystem.label(job, forced), "carry": carry, "sleeping": sleeping}
+
+
+## Estado que cambia despacio (necesidades, ánimo, prioridades). Viaja por canal
+## confiable una vez por segundo, aparte de las posiciones.
+func to_status() -> Dictionary:
+	return {"id": id, "priorities": priorities,
 		"needs": {"food": snappedf(needs["food"], 0.01), "rest": snappedf(needs["rest"], 0.01)},
-		"mood": snappedf(mood, 0.01), "thoughts": thoughts, "sleeping": sleeping, "temp": temp}
+		"mood": snappedf(mood, 0.01), "thoughts": thoughts, "temp": temp}
