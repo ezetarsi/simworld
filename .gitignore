@@ -5,3 +5,4 @@ logs/
 *.tmp
 captura-*.png
 build/
+hito*-pc.png
