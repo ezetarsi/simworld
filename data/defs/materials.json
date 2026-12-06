@@ -1,0 +1,6 @@
+[
+  {"id": "madera", "name": "Madera", "hardness": 0.4, "beauty": 1, "flammability": 1.0, "insulation": 0.6},
+  {"id": "piedra_gris", "name": "Piedra gris", "hardness": 0.9, "beauty": 0, "flammability": 0.0, "insulation": 0.8},
+  {"id": "arcilla", "name": "Arcilla", "hardness": 0.5, "beauty": 1, "flammability": 0.0, "insulation": 0.7},
+  {"id": "chatarra", "name": "Chatarra de la nave", "hardness": 0.8, "beauty": -1, "flammability": 0.0, "insulation": 0.2}
+]

@@ -1,0 +1,12 @@
+[
+  {"id": "optimista", "name": "Optimista", "mood": 5, "excludes": ["pesimista"]},
+  {"id": "pesimista", "name": "Pesimista", "mood": -5, "excludes": ["optimista"]},
+  {"id": "valiente", "name": "Valiente", "flee_threshold": -0.3, "excludes": ["cobarde"]},
+  {"id": "cobarde", "name": "Cobarde", "flee_threshold": 0.3, "excludes": ["valiente"]},
+  {"id": "insomne", "name": "Insomne", "rest_rate": 0.8},
+  {"id": "gloton", "name": "Glotón", "hunger_rate": 1.4},
+  {"id": "mano_firme", "name": "Mano firme", "skill_bonus": {"medicina": 2, "artesania": 2}},
+  {"id": "sensible_al_dolor", "name": "Sensible al dolor", "pain_factor": 1.5, "excludes": ["duro"]},
+  {"id": "duro", "name": "Duro", "pain_factor": 0.6, "excludes": ["sensible_al_dolor"]},
+  {"id": "rencoroso", "name": "Rencoroso", "opinion_decay": 0.5}
+]
