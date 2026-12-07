@@ -582,7 +582,7 @@ func _hud_label(size := 14, variation := "HudLabel") -> Label:
 
 
 func _build_ui() -> void:
-	get_tree().root.theme = UITheme.build()
+	UITheme.install(get_tree().root)
 	view = WorldView.new()
 	add_child(view)
 	view.setup(client)
@@ -638,6 +638,7 @@ func _build_ui() -> void:
 	_sheet.offset_left = -ColonistSheet.WIDTH - 10
 	_sheet.offset_top = 10
 	layer.add_child(_sheet)
+	_sheet.close_requested.connect(func(): view.select(-1))
 	_build_toolbar(layer)
 	_work_panel = WorkPanel.new()
 	_work_panel.setup(client)
@@ -1183,7 +1184,7 @@ func _build_menu() -> void:
 		art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 		layer.add_child(art)
 		var tw := art.create_tween().set_loops()
-		art.pivot_offset = Vector2(640, 360)
+		art.resized.connect(func(): art.pivot_offset = art.size / 2.0)
 		tw.tween_property(art, "scale", Vector2(1.06, 1.06), 18.0).set_trans(Tween.TRANS_SINE)
 		tw.tween_property(art, "scale", Vector2.ONE, 18.0).set_trans(Tween.TRANS_SINE)
 	var shade := TextureRect.new()
@@ -1293,11 +1294,11 @@ func _build_menu() -> void:
 	box.add_child(quit_btn)
 	Sfx.set_music("day")
 	# Entrada suave.
+	# (Se desliza el margen y no la columna: el contenedor pisa la posición de sus hijos.)
 	col.modulate.a = 0.0
-	col.position.x -= 30
 	var tw2 := col.create_tween().set_parallel(true)
 	tw2.tween_property(col, "modulate:a", 1.0, 0.8)
-	tw2.tween_property(col, "position:x", col.position.x + 30, 0.8).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw2.tween_method(func(v: int): margin.add_theme_constant_override("margin_left", v), 40, 70, 0.8) 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
 ## Partidas guardadas, la más nueva primero.

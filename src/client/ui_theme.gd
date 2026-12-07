@@ -14,6 +14,7 @@ const BG := Color("1f1a17")
 static var font: SystemFont
 static var font_bold: SystemFont
 static var _theme: Theme
+static var _installed := false
 
 
 static func _tex(name: String) -> Texture2D:
@@ -144,6 +145,19 @@ static func build() -> Theme:
 	t.set_stylebox("panel", "TitleBar", _box("title", 3, 8, 3))
 	_theme = t
 	return t
+
+
+## Aplica el tema a toda la interfaz. Los CanvasLayer cortan la herencia de
+## temas de Godot, así que además de ponerlo en la ventana lo mezclamos con el
+## tema por defecto del motor: así lo ven también los paneles del HUD, los
+## menús emergentes y los tooltips.
+static func install(root: Window) -> void:
+	var t := build()
+	if not _installed:
+		ThemeDB.get_default_theme().merge_with(t)
+		ThemeDB.fallback_font = font
+		_installed = true
+	root.theme = t
 
 
 ## Etiqueta de título de sección con línea de latón.

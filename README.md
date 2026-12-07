@@ -100,3 +100,10 @@ Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién s
 
 Los logs quedan en la consola y en `user://logs/godot.log`
 (en Windows: `%APPDATA%\Godot\app_userdata\Simworld\logs`).
+
+## Gráficos y sonido
+
+Estilo "Frontera Ocre": ver [docs/estilo.md](docs/estilo.md). El arte se regenera con
+`python tools/gen_art.py`. Rueda del mouse: zoom por niveles fijos (0,5x a 4x).
+
+Para capturas: `--showcase` arma una base de muestra y `--zoom=N` fija el zoom inicial.

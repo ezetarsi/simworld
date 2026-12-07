@@ -27,11 +27,12 @@ P = {
     "wood0": hx("7a5230"), "wood1": hx("a0703c"), "wood2": hx("c89a5a"), "wood3": hx("e6c98f"),
     "leaf0": hx("23402c"), "leaf1": hx("2f5a33"), "leaf2": hx("44793a"), "leaf3": hx("6a9a45"), "leaf4": hx("9cc05a"),
     "teal0": hx("1f3d44"), "teal1": hx("2f6166"), "teal2": hx("4f9a8a"), "teal3": hx("86c9ae"),
-    "grass0": hx("4a6e34"), "grass1": hx("5a8040"), "grass2": hx("6a924a"), "grass3": hx("85a95a"), "grass4": hx("a9c46e"),
+    "grass0": hx("4a6633"), "grass1": hx("587a3f"), "grass2": hx("688a48"), "grass3": hx("80a058"), "grass4": hx("a3bb6c"),
     "soil0": hx("3e2c20"), "soil1": hx("54402e"), "soil2": hx("6a5038"), "soil3": hx("826446"),
     "sand0": hx("a88a5c"), "sand1": hx("c2a676"), "sand2": hx("d6bf8c"), "sand3": hx("e8d6a8"),
     "water0": hx("1d3550"), "water1": hx("27486a"), "water2": hx("335c84"), "water3": hx("5b8fb0"), "water4": hx("9cc6d6"),
     "rock0": hx("3e3a3a"), "rock1": hx("57524e"), "rock2": hx("77706a"), "rock3": hx("a39a8e"), "rock4": hx("c9bfae"),
+    "slate0": hx("34333a"), "slate1": hx("4a4950"), "slate2": hx("626068"), "slate3": hx("7e7a7e"), "slate4": hx("9a948f"),
     "rust": hx("b5532e"), "orange": hx("e08a3c"), "gold": hx("f0c05a"), "red": hx("a8323a"), "red2": hx("d0503e"),
     "cream": hx("f2e6c9"), "violet": hx("7a5c8f"), "blue": hx("4f7fae"),
     "clear": (0, 0, 0, 0),
@@ -228,12 +229,12 @@ def tex_rockfloor(seed=51):
     rnd = random.Random(seed)
     for y in range(T):
         for x in range(T):
-            put(img, x, y, ramp(n[y][x], [P["rock1"], P["rock2"], P["rock3"]], [0.38, 0.66]))
-    for _ in range(9):  # grietas
+            put(img, x, y, ramp(n[y][x], [P["slate1"], P["slate2"], P["slate3"]], [0.3, 0.72]))
+    for _ in range(6):  # grietas
         x, y = rnd.randrange(T), rnd.randrange(T)
         for _ in range(rnd.randint(5, 12)):
-            put(img, x % T, y % T, P["rock0"])
-            put(img, (x + 1) % T, (y + 1) % T, P["rock3"])
+            put(img, x % T, y % T, P["slate0"])
+            put(img, (x + 1) % T, (y + 1) % T, P["slate3"])
             x += rnd.choice((-1, 0, 1, 1))
             y += rnd.choice((0, 1, 1))
     return img
@@ -387,8 +388,8 @@ def wall_tile(mask, stone):
     """mask: bits N=1, E=2, S=4, W=8 (vecinos que también son pared)."""
     img = new(32, 32)
     n, e, s, w = mask & 1, mask & 2, mask & 4, mask & 8
-    top0, topl, topd = (P["rock3"], P["rock4"], P["rock2"]) if stone else (P["wood1"], P["wood2"], P["wood0"])
-    face0, facel, faced = (P["rock2"], P["rock3"], P["rock1"]) if stone else (P["wood0"], P["wood1"], P["bark1"])
+    top0, topl, topd = (P["slate3"], P["slate4"], P["slate1"]) if stone else (P["wood1"], P["wood2"], P["wood0"])
+    face0, facel, faced = (P["slate2"], P["slate3"], P["slate0"]) if stone else (P["wood0"], P["wood1"], P["bark1"])
     face_h = 0 if s else 11
     x0, x1 = (0 if w else 2), (31 if e else 29)
     y0 = 0 if n else 2

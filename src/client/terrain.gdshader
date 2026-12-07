@@ -31,6 +31,31 @@ float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+float vnoise(vec2 x) {
+	vec2 i = floor(x);
+	vec2 f = fract(x);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash(i);
+	float b = hash(i + vec2(1.0, 0.0));
+	float c = hash(i + vec2(0.0, 1.0));
+	float d = hash(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Corre un poco el punto donde se consulta la grilla, con ruido suave: así los
+// bordes entre terrenos son orgánicos y no escalones de una celda. Se cuantiza
+// a bloques de 2 px para que el borde siga siendo pixel art.
+vec2 warp(vec2 p) {
+	vec2 q = floor(p / 2.0) * 2.0;
+	float a = vnoise(q / 14.0) + 0.5 * vnoise(q / 5.0 + 17.0);
+	float b = vnoise(q / 14.0 + 31.0) + 0.5 * vnoise(q / 5.0 + 47.0);
+	return p + (vec2(a, b) / 1.5 - 0.5) * 20.0;
+}
+
+int tat(vec2 p) {
+	return tid(floor(warp(p) / 32.0));
+}
+
 vec4 tex(int t, vec2 p) {
 	vec2 q = mod(p, 64.0);
 	return texelFetch(atlas, ivec2(int(q.x) + t * 64, int(q.y)), 0);
@@ -38,41 +63,35 @@ vec4 tex(int t, vec2 p) {
 
 void fragment() {
 	vec2 p = floor(wpos);
-	vec2 cell = floor(p / 32.0);
-	vec2 lp = p - cell * 32.0;
-	int t = tid(cell);
-	int best = t;
-	int bestp = pri(t);
-	float edge = 99.0;
-	float shore = 99.0;
-	float n = hash(floor(p / 2.0));
-	for (int dy = -1; dy <= 1; dy++) {
-		for (int dx = -1; dx <= 1; dx++) {
-			if (dx == 0 && dy == 0) continue;
-			int nt = tid(cell + vec2(float(dx), float(dy)));
-			float ex = dx < 0 ? lp.x + 0.5 : (dx > 0 ? 31.5 - lp.x : 0.0);
-			float ey = dy < 0 ? lp.y + 0.5 : (dy > 0 ? 31.5 - lp.y : 0.0);
-			float d = (dx != 0 && dy != 0) ? length(vec2(ex, ey)) : max(ex, ey);
-			if (t == 3 && nt != 3) shore = min(shore, d);
-			if (pri(nt) <= pri(t)) continue;
-			float reach = 4.0 + n * 5.0;
-			if (d < reach && pri(nt) > bestp) {
-				best = nt;
-				bestp = pri(nt);
-				edge = reach - d;
-			}
-		}
+	int t = tat(p);
+	vec4 col = tex(t, p);
+	// Contorno del terreno que queda "arriba" (más prioridad) sobre el vecino.
+	int lower = 0;
+	int hi_n = 0;
+	for (int k = 0; k < 4; k++) {
+		vec2 o = k == 0 ? vec2(2.0, 0.0) : (k == 1 ? vec2(-2.0, 0.0) : (k == 2 ? vec2(0.0, 2.0) : vec2(0.0, -2.0)));
+		int nt = tat(p + o);
+		if (pri(nt) < pri(t)) lower = 1;
+		if (pri(nt) > pri(t)) hi_n = 1;
 	}
-	vec4 col = tex(best, p);
-	if (edge < 1.3) col.rgb *= 0.8;  // borde del terreno que se monta
-	if (best == 3) {
+	if (lower == 1) col.rgb *= 0.8;
+	else if (hi_n == 1) col.rgb *= 0.9;  // sombrita al pie del borde
+	if (t == 3) {
+		// Distancia aproximada a la orilla: muestras en anillos de 3 y 7 px.
+		float shore = 99.0;
+		for (int k = 0; k < 8; k++) {
+			float ang = float(k) * 0.785398;
+			vec2 dir = vec2(cos(ang), sin(ang));
+			if (tat(p + dir * 3.0) != 3) shore = min(shore, 3.0);
+			else if (tat(p + dir * 7.0) != 3) shore = min(shore, 7.0);
+		}
 		float w = sin((p.x * 0.7 + p.y * 0.35) * 0.18 + TIME * 1.3 + hash(floor(p / 16.0)) * 6.28);
 		float w2 = sin((p.x * 0.3 - p.y * 0.6) * 0.21 - TIME * 0.9);
 		if (w > 0.92 && w2 > 0.0) col.rgb = mix(col.rgb, vec3(0.61, 0.78, 0.84), 0.7);
 		else if (w > 0.8 && w2 > 0.3) col.rgb = mix(col.rgb, vec3(0.36, 0.56, 0.69), 0.6);
-		float foam = shore - 2.0 - sin(TIME * 1.6 + p.x * 0.15 + p.y * 0.1) * 1.5;
-		if (foam < 1.0 && foam > -2.0) col.rgb = mix(col.rgb, vec3(0.85, 0.92, 0.9), 0.55);
-		else if (shore < 7.0) col.rgb = mix(col.rgb, vec3(0.36, 0.56, 0.69), 0.35);
+		float pulse = sin(TIME * 1.6 + p.x * 0.15 + p.y * 0.1);
+		if (shore <= 3.0 && pulse > -0.4) col.rgb = mix(col.rgb, vec3(0.85, 0.92, 0.9), 0.5);
+		else if (shore <= 7.0) col.rgb = mix(col.rgb, vec3(0.36, 0.56, 0.69), 0.35);
 	}
 	COLOR = col;
 }

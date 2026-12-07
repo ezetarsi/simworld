@@ -6,6 +6,8 @@ const WIDTH := 360
 const PASSION_TEXT := ["", "  interés", "  pasión"]
 const PASSION_COLORS := [Color(0, 0, 0, 0), Color("e8c25a"), Color("ff8a3d")]
 
+signal close_requested
+
 var _box: VBoxContainer
 
 
@@ -54,6 +56,19 @@ func show_colonist(pawn: Dictionary) -> void:
 	job.text = pawn.get("job", "")
 	job.add_theme_color_override("font_color", UITheme.TITLE)
 	hv.add_child(job)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(spacer)
+	var close := Button.new()
+	close.text = "✕"
+	close.tooltip_text = "Cerrar (Esc)"
+	close.focus_mode = Control.FOCUS_NONE
+	close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	close.custom_minimum_size = Vector2(28, 26)
+	close.pressed.connect(func():
+		Sfx.ui_click()
+		close_requested.emit())
+	head.add_child(close)
 
 	_section("Estado")
 	var needs: Dictionary = pawn.get("needs", {})

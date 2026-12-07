@@ -425,6 +425,11 @@ func _on_animals_changed() -> void:
 		v.set_state(a["hp"], a["state"] == "flee")
 
 
+## Elige un colono (o ninguno con -1) como si se hubiera hecho clic.
+func select(id: int) -> void:
+	_select(id)
+
+
 func _select(id: int) -> void:
 	if _pawn_views.has(selected_id):
 		_pawn_views[selected_id].selected = false
@@ -449,9 +454,12 @@ func _process(delta: float) -> void:
 	PawnView.anim_speed = maxf(1.0, float(client.state.get("speed", 1)))
 	_walk_input(delta)
 	var t := Time.get_ticks_msec() / 1000.0
+	# La luz del fuego se nota de noche; de día apenas un resplandor, si no lava los colores.
+	var dark := clampf(1.0 - _night.color.v, 0.0, 1.0)
+	var glow := 0.18 + 0.95 * smoothstep(0.0, 0.5, dark)
 	for f in _fires.values():
 		var l: PointLight2D = f["light"]
-		l.energy = 1.0 + 0.1 * sin(t * 11.0 + l.position.x) + 0.06 * sin(t * 23.0)
+		l.energy = glow * (1.0 + 0.1 * sin(t * 11.0 + l.position.x) + 0.06 * sin(t * 23.0))
 	_update_ambient(minute, delta)
 	var c := world_to_cell(get_global_mouse_position())
 	if c != _hover:
