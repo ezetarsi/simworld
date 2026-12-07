@@ -109,6 +109,7 @@ func setup(p_client: ClientState) -> void:
 	client.pawns_changed.connect(_on_pawns_changed)
 	client.animals_changed.connect(_on_animals_changed)
 	client.layers.feature_changed.connect(_on_feature_changed)
+	client.layers.journal_added.connect(_on_journal)
 	if client.map:
 		_on_map_loaded()
 		_on_pawns_changed()
@@ -426,6 +427,35 @@ func _on_animals_changed() -> void:
 
 
 ## Elige un colono (o ninguno con -1) como si se hubiera hecho clic.
+## Cada charla, pelea o favor muestra sobre la cabeza de cada uno cómo le cayó:
+## ++, +, - o --, como en las novelas de convivencia.
+func _on_journal(e: Dictionary) -> void:
+	if e.get("k", "") != "social" or not e.has("d"):
+		return
+	var who: Array = e["who"]
+	for i in mini(2, who.size()):
+		var pv = _pawn_views.get(who[i])
+		if pv == null:
+			continue
+		var d := int(e["d"][i])
+		var l := Label.new()
+		l.text = SocialSystem.symbol(d)
+		l.add_theme_font_size_override("font_size", 13)
+		l.add_theme_color_override("font_color", UIWindow.delta_color(d))
+		l.add_theme_color_override("font_outline_color", Color(0.06, 0.04, 0.03))
+		l.add_theme_constant_override("outline_size", 4)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.size = Vector2(40, 18)
+		l.position = pv.position + Vector2(-20, -46 - i * 2)
+		l.modulate.a = 0.0
+		_fx.add_child(l)
+		var tw := l.create_tween()
+		tw.tween_property(l, "modulate:a", 1.0, 0.15)
+		tw.parallel().tween_property(l, "position:y", l.position.y - 14.0, 1.8).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		tw.tween_property(l, "modulate:a", 0.0, 0.5)
+		tw.tween_callback(l.queue_free)
+
+
 func select(id: int) -> void:
 	_select(id)
 

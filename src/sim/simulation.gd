@@ -22,6 +22,8 @@ var needs := NeedsSystem.new()
 var health := HealthSystem.new()
 var animals := AnimalSystem.new()
 var director := DirectorSystem.new()
+var social := SocialSystem.new()
+var chronicle := ChronicleSystem.new()
 var layers: WorldLayers
 var defs  # base de definiciones (Defs en el juego)
 var speed: int = 1  # velocidad compartida (0 = pausa); la elige cualquier jugador
@@ -42,7 +44,9 @@ func _init(p_seed: int) -> void:
 	add_system(jobs)
 	add_system(director)
 	add_system(animals)
+	add_system(social)
 	add_system(movement)
+	add_system(chronicle)  # último: anota lo que cambió en este minuto
 
 
 func add_system(system: SimSystem) -> void:

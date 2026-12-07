@@ -22,6 +22,7 @@ var bed: Vector2i = Vector2i(-1, -1)  # cama asignada
 var temp: float = 14.0          # temperatura donde está parado
 var health: Dictionary = {}     # ver HealthSystem
 var attack_cd: int = 0
+var relations: Dictionary = {} # id del otro -> {"o": opinión -100..100, "h": [[tick, tipo, cambio, lo_empezó_él]]}
 
 
 func _init() -> void:
@@ -35,6 +36,7 @@ func _init() -> void:
 	memories = []
 	bio = {}
 	health = HealthSystem.new_health()
+	relations = {}
 
 
 var controller: int = 0  # peer que lo encarna (0 = nadie, lo maneja la colonia)
@@ -52,7 +54,8 @@ func to_dict() -> Dictionary:
 	return {"id": id, "name": name, "bio": bio, "cell": cell, "path": Array(path), "progress": progress,
 		"job": job.duplicate(true), "carry": carry.duplicate(), "priorities": priorities.duplicate(), "forced": forced,
 		"needs": needs.duplicate(), "mood": mood, "thoughts": thoughts.duplicate(true), "memories": memories.duplicate(true),
-		"sleeping": sleeping, "bed": bed, "temp": temp, "health": health.duplicate(true), "attack_cd": attack_cd, "controller": controller}
+		"sleeping": sleeping, "bed": bed, "temp": temp, "health": health.duplicate(true), "attack_cd": attack_cd, "controller": controller,
+		"relations": relations.duplicate(true)}
 
 
 static func from_dict(d: Dictionary) -> Pawn:
@@ -78,6 +81,7 @@ static func from_dict(d: Dictionary) -> Pawn:
 	p.health = d.get("health", HealthSystem.new_health())
 	p.attack_cd = d.get("attack_cd", 0)
 	p.controller = int(d.get("controller", 0))
+	p.relations = d.get("relations", {})
 	return p
 
 
@@ -93,7 +97,8 @@ func to_sync() -> Dictionary:
 func to_status() -> Dictionary:
 	return {"id": id, "priorities": priorities,
 		"needs": {"food": snappedf(needs["food"], 0.01), "rest": snappedf(needs["rest"], 0.01)},
-		"mood": snappedf(mood, 0.01), "thoughts": thoughts, "temp": temp, "health": _health_summary()}
+		"mood": snappedf(mood, 0.01), "thoughts": thoughts, "temp": temp, "health": _health_summary(),
+		"rel": relations}
 
 
 func _health_summary() -> Dictionary:

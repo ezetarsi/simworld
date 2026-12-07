@@ -5,6 +5,7 @@ extends SimSystem
 ## Los colonos que pueden pelear se defienden cuerpo a cuerpo.
 
 signal animal_event(text: String)
+signal animal_killed(animal: Animal)
 
 const REPATH_EVERY := 15
 const PAWN_ATTACK_EVERY := 30
@@ -182,6 +183,7 @@ func _kill(sim: Simulation, a: Animal) -> void:
 	var d: Dictionary = sim.defs.get_def("animals", a.def)
 	animals.erase(a.id)
 	JobSystem.place_item_near(sim, a.cell, "carne", int(d.get("meat", 10)))
+	animal_killed.emit(a)
 	animal_event.emit("Los colonos mataron al %s" % String(d.get("name", a.def)).to_lower())
 
 

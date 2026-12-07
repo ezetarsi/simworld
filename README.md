@@ -49,7 +49,15 @@ Queda `Simworld.exe` (con todo adentro) y `Simworld.console.exe`, que abre adem�
 
 WASD o flechas: mover cámara · Rueda: zoom · Botón del medio: arrastrar · Clic izquierdo: elegir colono · Clic derecho: mandarlo a esa celda.
 
-Interfaz: arriba, una barra fina con el día y su ciclo, los recursos guardados, el próximo objetivo (clic: todos), Encarnar, la velocidad y Guardar. Abajo, los retratos de los colonos, las categorías Órdenes (Talar, Minar, Juntar, Cancelar), Zonas (Almacén, Quitar) y Construir (Pared, Piedra, Puerta, Cama, Fogata, Mesa), que abren su fila de herramientas, y los paneles de Trabajos e Investigación. Al elegir un colono aparece su ficha abajo a la izquierda, en tres columnas. Se arrastra con clic izquierdo; Esc o clic derecho vuelve a Elegir. El rastrero de prueba se suelta desde el ícono de la barra de arriba.
+Interfaz: arriba, una barra fina con el día y su ciclo, los recursos guardados, el próximo objetivo (clic: todos), Encarnar, la velocidad y Guardar. Abajo, los retratos de los colonos, las categorías Órdenes (Talar, Minar, Juntar, Cancelar), Zonas (Almacén, Quitar) y Construir (Pared, Piedra, Puerta, Cama, Fogata, Mesa), que abren su fila de herramientas, y las ventanas Trabajos, Investigar, Relaciones y Registro. Al elegir un colono aparece su ficha abajo a la izquierda, en tres columnas. Se arrastra con clic izquierdo; Esc o clic derecho vuelve a Elegir. El rastrero de prueba se suelta desde el ícono de la barra de arriba.
+
+Atajos: O Órdenes, Z Zonas, B Construir, T Trabajos, I Investigar, R Relaciones, L Registro, E Encarnar, Espacio pausa, 1-3 velocidad, F5 guardado rápido. Esc cierra lo último que se abrió (herramienta, fila de herramientas, ventana grande y por último la ficha). Las ventanas grandes de abajo (Trabajos, Investigar, Relaciones y Registro) tienen la misma cabecera con su atajo y ✕, y se abre una por vez.
+
+## Relaciones y registro
+
+Cada colono tiene una opinión de cada otro, de -100 a 100 (Enemistad, Rivales, Conocidos, Amistad, Gran amistad). Arranca según la afinidad de sus personalidades y se mueve con lo que pasa entre ellos: cuando están cerca y despiertos charlan, se hacen chistes (que al reservado o al impaciente le pueden caer mal), se halagan, se consuelan si uno está con el ánimo bajo, se confían secretos si son amigos, debaten, discuten o se insultan. El tipo de interacción sale de la personalidad (el sociable bromea, el empático consuela, el impaciente discute, el frío insulta), del ánimo y de cómo se llevan. Cada una deja un ++, +, - o -- en cada uno (se ve flotando sobre sus cabezas) y la afinidad lo amplía o lo suaviza; el rencoroso tarda el doble en olvidar. Curar a alguien y pelear juntos contra un depredador también suman, y la muerte de un amigo duele. Tener un gran amigo o convivir con un enemigo pesa en el ánimo. La ventana Relaciones (R) muestra la tabla de opiniones y, para cada pareja, qué opina cada uno, por qué congenian o chocan y sus últimas interacciones. La ficha del colono resume con quién se lleva mejor.
+
+El Registro (L) anota todo lo que hace cada colono (trabajos, comidas, sueño, charlas, ánimo, heridas) y lo que ven del mundo: animales que entran en su vista, amanecer y anochecer, sucesos. Se filtra por colono y por tipo.
 
 Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién se desangra, quién está caído, quién murió). La ficha del colono tiene una sección Salud con cada herida, su tratamiento e infección, la sangre perdida, el dolor y las capacidades.
 
@@ -96,6 +104,8 @@ Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién s
 - `--possess-first` (anfitrión): arranca encarnando al primer colono.
 - `--name=Nombre`: nombre del jugador (se ve en el colono que encarna).
 - `--select-wounded`: antes de la captura elige al colono más herido y le centra la cámara.
+- `--test-ui` (anfitrión): 120 clics en la barra de abajo (categorías, ventanas, colonos, Esc) verificando que ningún panel se salga de la pantalla.
+- `--open-panel=relaciones|registro|trabajos|investigar`: abre esa ventana al arrancar.
 - `--demo` (anfitrión o servidor): arma una colonia de ejemplo con recolección, tala, almacén, fogata y camas.
 
 Los logs quedan en la consola y en `user://logs/godot.log`

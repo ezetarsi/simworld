@@ -35,7 +35,7 @@ enum Flora { TREE_A, TREE_B, PINE, ALIEN, BUSH_A, BUSH_B, ROCK_A, ROCK_B, STUMP 
 const ICON_NAMES := ["select", "cut", "mine", "harvest", "cancel", "stockpile", "unstockpile", "pared",
 	"pared_piedra", "puerta", "cama", "fogata", "mesa_investigacion", "work", "save", "predator", "possess",
 	"pause", "play1", "play2", "play3", "item_madera", "item_piedra", "item_bayas", "item_comida", "item_carne",
-	"food", "rest", "mood", "temp", "sun", "moon", "blood", "downed", "skull", "star", "colonist"]
+	"food", "rest", "mood", "temp", "sun", "moon", "blood", "downed", "skull", "star", "colonist", "relations", "journal"]
 
 const TOOL_NAMES := ["hacha", "pico", "martillo", "cuchillo", "libro", "bolsa"]
 const PARTICLE_NAMES := ["leaf", "chip", "pebble", "spark", "smoke", "blood", "dust", "firefly"]

@@ -30,6 +30,8 @@ func _initialize() -> void:
 	_test_research()
 	_test_director()
 	_test_save_load()
+	_test_relations()
+	_test_journal()
 	if _defs_cache:
 		_defs_cache.free()
 	print("Pruebas: %d chequeos, %d fallas" % [_checks, _failures])
@@ -828,3 +830,69 @@ func _test_save_load() -> void:
 		busy = busy or loaded.pawns.values().any(func(p): return not p.job.is_empty())
 	check(busy, "después de cargar siguen con su vida")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+func _test_relations() -> void:
+	var sim := _new_sim(81)
+	sim.step()
+	var a: Pawn = sim.pawns[1]
+	var b: Pawn = sim.pawns[2]
+	check(a.relations.has(b.id) and b.relations.has(a.id), "todos se conocen desde el arranque")
+	var calm := {"personality": {"sociable": 0.6, "paciente": 0.6, "disciplinado": 0.2, "curioso": 0.5, "empatico": 0.7}}
+	var hot := {"personality": {"sociable": -0.8, "paciente": -0.9, "disciplinado": -0.6, "curioso": -0.7, "empatico": -0.8}}
+	check(SocialSystem.compatibility(calm, calm) > 0.4, "personalidades parecidas congenian")
+	check(SocialSystem.compatibility(calm, hot) < -0.3, "personalidades opuestas chocan")
+	check(SocialSystem.symbol(8) == "++" and SocialSystem.symbol(2) == "+" and SocialSystem.symbol(-2) == "-" 		and SocialSystem.symbol(-9) == "--", "símbolos ++ + - --")
+	var before := sim.social.opinion(b, a)
+	sim.social.apply_interaction(sim, a, b, "insulto", -1, -10)
+	check(sim.social.opinion(b, a) < before - 5, "un insulto baja mucho la opinión de quien lo recibe")
+	check(b.memories.any(func(m): return m["id"] == "lo_insultaron"), "el insulto le pesa en el ánimo")
+	var h: Array = b.relations[a.id]["h"]
+	check(not h.is_empty() and h[-1][1] == "insulto" and h[-1][2] < 0, "la interacción queda en el historial")
+	var mid := sim.social.opinion(b, a)
+	sim.social.apply_interaction(sim, a, b, "consuelo", 3, 8)
+	check(sim.social.opinion(b, a) > mid, "un consuelo la sube")
+	# Con el tiempo, charlan solos.
+	var talks := [0]
+	sim.social.interaction.connect(func(_a, _b, _k, _da, _db, _t): talks[0] += 1)
+	for p: Pawn in sim.pawns.values():
+		p.cell = sim.pawns[1].cell
+	for i in 600:
+		sim.step()
+	check(talks[0] > 0, "los colonos charlan entre ellos (%d interacciones)" % talks[0])
+	# Mismo mundo, mismas charlas.
+	var x := _new_sim(82)
+	var y := _new_sim(82)
+	for i in 1500:
+		x.step()
+		y.step()
+	check(x.pawns[1].relations == y.pawns[1].relations, "las relaciones son deterministas")
+	# Se guardan y llegan al cliente.
+	var loaded := Simulation.from_save(x.save_data(), _defs())
+	check(loaded.pawns[2].relations == x.pawns[2].relations, "las relaciones se guardan")
+	var client := ClientState.new()
+	client.apply_snapshot(x.snapshot())
+	client.apply_pawn_status(x.collect_pawn_status())
+	check(client.pawns[1]["rel"].size() == x.pawns.size() - 1, "el cliente recibe las relaciones")
+
+
+func _test_journal() -> void:
+	var sim := _new_sim(83)
+	_setup_work_scenario(sim)
+	sim.layers.take_changes()
+	var client := ClientState.new()
+	client.apply_snapshot(sim.snapshot())
+	for i in 400:
+		sim.step()
+		client.apply_world_changes(sim.collect_world_changes())
+	var j: Array = sim.layers.journal
+	check(j.size() > 10, "el registro anota lo que pasa (%d entradas)" % j.size())
+	check(j.any(func(e): return e["k"] == "work" or e["k"] == "need"), "anota trabajos y necesidades")
+	check(client.layers.journal.size() == j.size(), "el registro llega al cliente")
+	var pawn_ids := sim.pawns.keys()
+	check(j.all(func(e): return e["who"].all(func(id): return id in pawn_ids)), "cada entrada nombra colonos que existen")
+	sim.health.add_wound(sim, sim.pawns[1], "brazo_izq", "corte", 5.0)
+	sim.step()
+	check(String(j[-1]["txt"]).contains(sim.pawns[1].name) or j.any(func(e): return e["k"] == "health"), "las heridas quedan anotadas")
+	var loaded := Simulation.from_save(sim.save_data(), _defs())
+	check(loaded.layers.journal.size() == mini(j.size(), WorldLayers.JOURNAL_SAVED), "el registro se guarda")

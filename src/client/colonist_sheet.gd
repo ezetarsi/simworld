@@ -10,6 +10,9 @@ const PASSION_TEXT := ["", "  interés", "  pasión"]
 const PASSION_COLORS := [Color(0, 0, 0, 0), Color("e8c25a"), Color("ff8a3d")]
 
 signal close_requested
+signal relations_requested(pawn_id: int)
+
+var client: ClientState  # para nombrar a los demás en la sección de relaciones
 
 var _box: VBoxContainer
 var _col_w := 280
@@ -134,9 +137,55 @@ func show_colonist(pawn: Dictionary) -> void:
 	_section("Habilidades")
 	for sk in bio["skills"]:
 		_skill_row(sk, bio["skills"][sk], sk in bio["disabled"])
+	_relations_section(pawn)
 	show()
 	for i in _cols.size():
 		_cols[i][0].set_deferred("scroll_vertical", scrolls[i])
+
+
+## Con quién se lleva bien y con quién no, de mejor a peor, con lo último que pasó.
+func _relations_section(pawn: Dictionary) -> void:
+	_section("Relaciones")
+	var rel: Dictionary = pawn.get("rel", {})
+	if client == null or rel.is_empty():
+		_text("Todavía no conoce a nadie", true)
+		return
+	var ids := rel.keys().filter(func(id): return client.pawns.has(id) and not client.pawns[id].get("dead", false))
+	ids.sort_custom(func(x, y): return float(rel[x]["o"]) > float(rel[y]["o"]))
+	for id in ids:
+		var o := float(rel[id]["o"])
+		var row := HBoxContainer.new()
+		var n := Label.new()
+		n.text = String(client.pawns[id]["name"])
+		n.custom_minimum_size = Vector2(92, 0)
+		n.add_theme_font_size_override("font_size", 13)
+		row.add_child(n)
+		var v := Label.new()
+		v.text = "%+d  %s" % [roundi(o), SocialSystem.label(o)]
+		v.custom_minimum_size = Vector2(130, 0)
+		v.add_theme_font_size_override("font_size", 13)
+		v.add_theme_color_override("font_color", UIWindow.opinion_color(o))
+		row.add_child(v)
+		var h: Array = rel[id].get("h", [])
+		if not h.is_empty():
+			var last: Array = h[-1]
+			var s := Label.new()
+			s.text = SocialSystem.symbol(int(last[2]))
+			s.add_theme_font_size_override("font_size", 13)
+			s.add_theme_color_override("font_color", UIWindow.delta_color(int(last[2])))
+			s.tooltip_text = "Lo último: %s (%+d)" % [SocialSystem.KINDS.get(last[1], {}).get("name", last[1]), int(last[2])]
+			s.mouse_filter = Control.MOUSE_FILTER_PASS
+			row.add_child(s)
+		_box.add_child(row)
+	var more := Button.new()
+	more.text = "Ver relaciones e interacciones (R)"
+	more.focus_mode = Control.FOCUS_NONE
+	more.add_theme_font_size_override("font_size", 12)
+	var my_id: int = client.pawns.find_key(pawn) if client.pawns.find_key(pawn) != null else -1
+	more.pressed.connect(func():
+		Sfx.ui_click()
+		relations_requested.emit(my_id))
+	_box.add_child(more)
 
 
 func _health_section(pawn: Dictionary) -> void:

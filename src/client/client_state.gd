@@ -48,6 +48,7 @@ func _add_pawn(d: Dictionary) -> void:
 		"dead": d.get("health", {}).get("dead", false),
 		"bleeding": false,
 		"ctrl": int(d.get("controller", 0)),
+		"rel": d.get("relations", {}),
 		"cell": d["cell"],
 		"next": path[0] if not path.is_empty() else d["cell"],
 		"progress": float(d.get("progress", 0.0)),

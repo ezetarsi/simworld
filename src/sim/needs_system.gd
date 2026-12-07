@@ -115,6 +115,8 @@ func update_mood(sim: Simulation, pawn: Pawn) -> void:
 	for t in pawn.bio.get("traits", []):
 		if not sim.defs.get_def("thoughts", t).is_empty():
 			active.append(t)
+	if sim.social != null:
+		active.append_array(sim.social.standing_thoughts(sim, pawn))
 	pawn.memories = pawn.memories.filter(func(m): return m["until"] > sim.tick_count)
 	for m in pawn.memories:
 		active.append(m["id"])

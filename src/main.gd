@@ -509,19 +509,22 @@ func _start_test_ui() -> void:
 			return
 		# Se revisa lo que dejó el clic anterior: los contenedores se acomodan al frame siguiente.
 		var screen := get_viewport().get_visible_rect()
-		for c: Control in [_sheet, _work_panel, _research_panel, _tool_row]:
+		for c: Control in [_sheet, _tool_row] + _big_panels():
 			if c.is_visible_in_tree() and not screen.grow(1).encloses(c.get_global_rect()):
 				Log.error("prueba", "FALLA: %s quedó fuera de la pantalla: %s (paso %d)" % [c.get_class(), c.get_global_rect(), _ui_steps])
 				get_tree().quit(2)
 				return
 		_ui_steps += 1
-		match _ui_steps % 6:
-			0: _open_category(["Órdenes", "Zonas", "Construir", ""][(_ui_steps / 6) % 4])
+		match _ui_steps % 9:
+			0: _open_category(["Órdenes", "Zonas", "Construir", ""][(_ui_steps / 9) % 4])
 			1: _work_btn.button_pressed = not _work_btn.button_pressed
 			2: _res_btn.button_pressed = not _res_btn.button_pressed
 			3: view.select(client.pawns.keys()[_ui_steps % client.pawns.size()])
 			4: _refresh_research()
 			5: _work_panel.refresh()
+			6: _rel_btn.button_pressed = not _rel_btn.button_pressed
+			7: _log_btn.button_pressed = not _log_btn.button_pressed
+			8: _escape()
 		if _ui_steps >= 120:
 			Log.info("prueba", "OK: 120 clics en la barra de abajo y todos los paneles siguen en pantalla")
 			get_tree().quit(0))
@@ -635,8 +638,21 @@ func _build_ui() -> void:
 	_work_panel = WorkPanel.new()
 	_work_panel.setup(client)
 	_work_panel.visibility_changed.connect(func(): _side_panel_toggled(_work_panel))
+	_rel_panel = RelationsPanel.new()
+	_rel_panel.setup(client)
+	_rel_panel.visibility_changed.connect(func(): _side_panel_toggled(_rel_panel))
+	_rel_panel.close_requested.connect(_rel_panel.hide)
+	_journal_panel = JournalPanel.new()
+	_journal_panel.setup(client)
+	_journal_panel.visibility_changed.connect(func(): _side_panel_toggled(_journal_panel))
+	_journal_panel.close_requested.connect(_journal_panel.hide)
+	_work_panel.close_requested.connect(_work_panel.hide)
 	_sheet = ColonistSheet.new()
+	_sheet.client = client
 	_sheet.close_requested.connect(func(): view.select(-1))
+	_sheet.relations_requested.connect(func(id: int):
+		_rel_panel.show()
+		_rel_panel.focus(id))
 	# Todo lo que se abre abajo vive en contenedores: así cada panel se acomoda
 	# solo, se achica cuando cambia su contenido y nunca se va de la pantalla.
 	var dock := MarginContainer.new()
@@ -655,15 +671,15 @@ func _build_ui() -> void:
 	var panels := HBoxContainer.new()
 	panels.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(panels)
-	for c: Control in [_sheet, _work_panel, _research_panel]:
+	for c: Control in [_sheet] + _big_panels():
 		c.size_flags_vertical = Control.SIZE_SHRINK_END
 	panels.add_child(_sheet)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panels.add_child(gap)
-	panels.add_child(_work_panel)
-	panels.add_child(_research_panel)
+	for c: Control in _big_panels():
+		panels.add_child(c)
 	var tools := HBoxContainer.new()
 	tools.alignment = BoxContainer.ALIGNMENT_CENTER
 	tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -674,8 +690,8 @@ func _build_ui() -> void:
 	view.selection_changed.connect(func(id: int):
 		# Elegir un colono trae su ficha al frente: se cierran trabajos e investigación.
 		if id != -1:
-			_work_panel.hide()
-			_research_panel.hide()
+			for c: Control in _big_panels():
+				c.hide()
 		_sheet.show_colonist(client.pawns.get(id, {}))
 		if _colonist_bar:
 			_colonist_bar.selected_id = id
@@ -685,6 +701,11 @@ func _build_ui() -> void:
 		_refresh_research()
 	if args.has("test-ui"):
 		_start_test_ui()
+	if args.has("open-panel"):
+		var which: Control = {"relaciones": _rel_panel, "registro": _journal_panel, "trabajos": _work_panel,
+			"investigar": _research_panel}.get(String(args["open-panel"]), null)
+		if which:
+			which.show.call_deferred()
 	if args.has("open-category"):
 		_open_category.call_deferred(String(args["open-category"]))
 	var refresh := Timer.new()
@@ -718,6 +739,12 @@ var _cat_buttons: Dictionary = {}
 var _open_cat := ""
 var _work_btn: Button
 var _res_btn: Button
+var _rel_btn: Button
+var _log_btn: Button
+var _rel_panel: RelationsPanel
+var _journal_panel: JournalPanel
+## Atajos de las categorías de la barra de abajo (W, A, S, D mueven la cámara).
+const CAT_KEYS := {"Órdenes": "O", "Zonas": "Z", "Construir": "B"}
 
 
 func _vsep() -> VSeparator:
@@ -957,7 +984,7 @@ func _build_bottom_bar(layer: CanvasLayer) -> void:
 	_tool_row.add_child(rows)
 	for g in TOOLBAR:
 		var cat: String = g[0]
-		var cb := _tool_button(g[1], cat, g[2])
+		var cb := _tool_button(g[1], cat, "%s  [%s]" % [g[2], CAT_KEYS.get(cat, "")])
 		cb.toggle_mode = true
 		cb.pressed.connect(func(): _open_category(cat if _open_cat != cat else ""))
 		row.add_child(cb)
@@ -980,18 +1007,28 @@ func _build_bottom_bar(layer: CanvasLayer) -> void:
 		if _tool_buttons.has(t):
 			_tool_buttons[t].button_pressed = true)
 	row.add_child(_vsep())
-	_work_btn = _tool_button("work", "Trabajos", "Prioridades de trabajo de cada colono")
+	_work_btn = _tool_button("work", "Trabajos", "Prioridades de trabajo de cada colono  [T]")
 	_work_btn.toggle_mode = true
 	_work_btn.toggled.connect(func(on: bool):
 		_work_panel.visible = on)
 	row.add_child(_work_btn)
-	_res_btn = _tool_button("mesa_investigacion", "Investigar", "Proyectos de investigación")
+	_res_btn = _tool_button("mesa_investigacion", "Investigar", "Proyectos de investigación  [I]")
 	_res_btn.toggle_mode = true
 	_res_btn.toggled.connect(func(on: bool):
 		_research_panel.visible = on
 		if on:
 			_refresh_research())
 	row.add_child(_res_btn)
+	_rel_btn = _tool_button("relations", "Relaciones", "Cómo se lleva cada colono con los demás  [R]")
+	_rel_btn.toggle_mode = true
+	_rel_btn.toggled.connect(func(on: bool):
+		_rel_panel.visible = on)
+	row.add_child(_rel_btn)
+	_log_btn = _tool_button("journal", "Registro", "Todo lo que hacen los colonos y lo que ven  [L]")
+	_log_btn.toggle_mode = true
+	_log_btn.toggled.connect(func(on: bool):
+		_journal_panel.visible = on)
+	row.add_child(_log_btn)
 	var right_fill := Control.new()
 	right_fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1030,32 +1067,69 @@ func _open_category(cat: String) -> void:
 		view.set_tool("select")
 
 
+## Ventanas grandes de abajo: ocupan el mismo lugar, así que se abre una por vez.
+func _big_panels() -> Array:
+	return [_work_panel, _research_panel, _rel_panel, _journal_panel].filter(func(c): return c != null)
+
+
+func _big_button(p: Control) -> Button:
+	if p == _work_panel:
+		return _work_btn
+	if p == _research_panel:
+		return _res_btn
+	if p == _rel_panel:
+		return _rel_btn
+	if p == _journal_panel:
+		return _log_btn
+	return null
+
+
 func _big_panel_open() -> bool:
-	return (_work_panel != null and _work_panel.visible) or (_research_panel != null and _research_panel.visible)
+	return _big_panels().any(func(c): return c.visible)
 
 
-## Trabajos e investigación ocupan el mismo lugar: abrir uno cierra el otro, y
-## mientras alguno está abierto la ficha del colono se guarda.
+## Abrir una ventana grande cierra las otras; mientras alguna está abierta la
+## ficha del colono se guarda y vuelve al cerrarla.
 func _side_panel_toggled(p: Control) -> void:
 	if _sheet:
 		if _big_panel_open():
 			_sheet.hide()
 		elif view.selected_id != -1:
 			_sheet.show_colonist(client.pawns.get(view.selected_id, {}))
+	var btn := _big_button(p)
 	if not p.visible:
-		if p == _work_panel and _work_btn:
-			_work_btn.set_pressed_no_signal(false)
-		elif p == _research_panel and _res_btn:
-			_res_btn.set_pressed_no_signal(false)
+		if btn:
+			btn.set_pressed_no_signal(false)
 		return
 	Sfx.play("ui_open", null, 0.5)
-	var other: Control = _research_panel if p == _work_panel else _work_panel
-	if other and other.visible:
-		other.hide()
-	if p == _work_panel and _work_btn:
-		_work_btn.set_pressed_no_signal(true)
-	elif p == _research_panel and _res_btn:
-		_res_btn.set_pressed_no_signal(true)
+	for other: Control in _big_panels():
+		if other != p and other.visible:
+			other.hide()
+	if btn:
+		btn.set_pressed_no_signal(true)
+
+
+func _toggle_big(p: Control) -> void:
+	p.visible = not p.visible
+	if p == _research_panel and p.visible:
+		_refresh_research()
+
+
+## Esc cierra lo último que se abrió: primero la herramienta, después la fila de
+## herramientas, la ventana grande y por último la ficha del colono.
+func _escape() -> bool:
+	if view.tool != "select":
+		view.set_tool("select")
+	elif _open_cat != "":
+		_open_category("")
+	elif _big_panel_open():
+		for c: Control in _big_panels():
+			c.hide()
+	elif view.selected_id != -1:
+		view.select(-1)
+	else:
+		return false
+	return true
 
 
 ## Categorías de la barra de abajo: [nombre, ícono, ayuda, herramientas].
@@ -1197,10 +1271,7 @@ func _refresh_research() -> void:
 		_research_box.remove_child(c)
 		c.queue_free()
 	var r: Dictionary = client.state.get("research", {"current": "", "progress": {}, "done": []})
-	var title := Label.new()
-	title.text = "Investigación"
-	title.theme_type_variation = "TitleLabel"
-	_research_box.add_child(title)
+	_research_box.add_child(UIWindow.header("Investigación", "mesa_investigacion", "I", _research_panel.hide))
 	var hint := Label.new()
 	hint.text = "Hace falta una mesa de investigación y alguien con el trabajo Investigar."
 	hint.theme_type_variation = "MutedLabel"
@@ -1342,6 +1413,23 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if view == null or not event.pressed or (event as InputEventKey).echo:
 		return
 	match (event as InputEventKey).keycode:
+		KEY_ESCAPE:
+			if _escape():
+				get_viewport().set_input_as_handled()
+		KEY_O:
+			_open_category("Órdenes" if _open_cat != "Órdenes" else "")
+		KEY_Z:
+			_open_category("Zonas" if _open_cat != "Zonas" else "")
+		KEY_B:
+			_open_category("Construir" if _open_cat != "Construir" else "")
+		KEY_T:
+			_toggle_big(_work_panel)
+		KEY_I:
+			_toggle_big(_research_panel)
+		KEY_R:
+			_toggle_big(_rel_panel)
+		KEY_L:
+			_toggle_big(_journal_panel)
 		KEY_E:
 			_toggle_possess()
 		KEY_F5:

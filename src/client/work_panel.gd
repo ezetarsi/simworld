@@ -3,6 +3,8 @@ extends PanelContainer
 ## Grilla de prioridades de trabajo: filas = colonos, columnas = trabajos.
 ## Clic en una celda: 1 → 2 → 3 → 4 → no hace → 1. El 1 va primero.
 
+signal close_requested
+
 var client: ClientState
 var _grid: GridContainer
 
@@ -11,11 +13,12 @@ func setup(p_client: ClientState) -> void:
 	client = p_client
 	var box := VBoxContainer.new()
 	add_child(box)
-	var title := Label.new()
-	title.text = "Prioridades de trabajo (1 = primero, clic para cambiar)"
-	title.theme_type_variation = "TitleLabel"
-	title.add_theme_font_size_override("font_size", 15)
-	box.add_child(title)
+	box.add_child(UIWindow.header("Prioridades de trabajo", "work", "T", func(): close_requested.emit()))
+	var hint := Label.new()
+	hint.text = "1 = lo hace primero · clic para cambiar · — = no lo hace"
+	hint.theme_type_variation = "MutedLabel"
+	hint.add_theme_font_size_override("font_size", 12)
+	box.add_child(hint)
 	_grid = GridContainer.new()
 	_grid.add_theme_constant_override("h_separation", 6)
 	box.add_child(_grid)

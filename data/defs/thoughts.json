@@ -94,5 +94,51 @@
     "label": "Lo curaron",
     "value": 2,
     "duration": 720
+  },
+  {
+    "id": "buena_charla",
+    "label": "Tuvo una buena charla",
+    "value": 3,
+    "duration": 480
+  },
+  {
+    "id": "discutio",
+    "label": "Discutió con alguien",
+    "value": -4,
+    "duration": 720
+  },
+  {
+    "id": "lo_insultaron",
+    "label": "Lo insultaron",
+    "value": -6,
+    "duration": 1080
+  },
+  {
+    "id": "lo_consolaron",
+    "label": "Lo consolaron",
+    "value": 5,
+    "duration": 720
+  },
+  {
+    "id": "murio_amigo",
+    "label": "Murió un amigo",
+    "value": -14,
+    "duration": 5760
+  },
+  {
+    "id": "murio_rival",
+    "label": "Murió alguien que no soportaba",
+    "value": 2,
+    "duration": 1440
+  },
+  {
+    "id": "gran_amigo",
+    "label": "Tiene un gran amigo en la colonia",
+    "value": 5
+  },
+  {
+    "id": "convive_enemigo",
+    "label": "Convive con alguien que odia",
+    "value": -5
   }
 ]

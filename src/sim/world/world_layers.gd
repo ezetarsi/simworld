@@ -21,6 +21,12 @@ var buildings: Dictionary = {}     # Vector2i -> {"def", "built", "progress", "d
 var stockpile: Dictionary = {}     # Vector2i -> true
 var events: Array = []  # últimos sucesos para mostrar ("Murió Mara: se desangró")
 var record: bool = false
+## Registro detallado de lo que hacen y ven los colonos (ver ChronicleSystem).
+## Cada entrada: {"t": tick, "who": [ids], "k": tipo, "txt": texto, ...}
+var journal: Array = []
+const JOURNAL_MAX := 3000
+const JOURNAL_SAVED := 600
+signal journal_added(entry: Dictionary)
 var _changes: Array = []
 
 
@@ -85,6 +91,14 @@ func log_event(text: String) -> void:
 	event_logged.emit(text)
 
 
+func log_journal(entry: Dictionary) -> void:
+	journal.append(entry)
+	if journal.size() > JOURNAL_MAX:
+		journal = journal.slice(journal.size() - JOURNAL_MAX)
+	_log("journal", Vector2i.ZERO, entry)
+	journal_added.emit(entry)
+
+
 func _log(layer: String, c: Vector2i, value) -> void:
 	if record:
 		_changes.append([layer, c, value])
@@ -114,6 +128,7 @@ func apply_changes(list: Array) -> void:
 			"feature": set_feature(c, ch[2])
 			"blocked": set_blocked(c, ch[2])
 			"event": log_event(ch[2])
+			"journal": log_journal(ch[2])
 			"pawn": pawn_added.emit(ch[2])
 	record = was
 	if not list.is_empty():
@@ -158,6 +173,7 @@ func serialize() -> Dictionary:
 		"buildings": _pairs(buildings),
 		"stockpile": stockpile.keys(),
 		"events": events.duplicate(),
+		"journal": journal.slice(maxi(0, journal.size() - JOURNAL_SAVED)),
 	}
 
 
@@ -175,6 +191,7 @@ func load_from(d: Dictionary) -> void:
 	for c in d.get("stockpile", []):
 		stockpile[c] = true
 	events = d.get("events", []).duplicate()
+	journal = d.get("journal", []).duplicate(true)
 	changed.emit()
 
 
