@@ -22,6 +22,7 @@ extends Node
 ##   --select-wounded        antes de la captura elige al colono más herido y centra la cámara
 ##   --predator-at=N         (anfitrión o servidor) suelta un rastrero en el tick N
 ##   --zoom=N                zoom inicial de la cámara (0 = 0,5x ... 4 = 2x ... 6 = 4x)
+##   --open-category=Nombre  abre una categoría de la barra de abajo (Órdenes, Zonas, Construir)
 ##   --showcase              (anfitrión o servidor) arma al toque una base de muestra para capturas:
 ##                           cuarto de madera con puerta y camas, pared de piedra, fogata, mesa,
 ##                           almacén con objetos, órdenes y un plano a medio hacer
@@ -347,6 +348,9 @@ func _sync(full: bool) -> void:
 	var animals := sim.animals.collect_sync()
 	Net.broadcast_tick(t, sim.state, changes, animals)
 	client.apply_tick(t, sim.state, changes, animals)
+	# El anfitrión no recibe sus propios ticks por red: las pruebas se chequean acá.
+	_check_test_predator()
+	_check_test_possess()
 	_show_time(sim.state)
 
 
@@ -589,75 +593,38 @@ func _build_ui() -> void:
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	# Arriba a la izquierda: reloj, clima, estado de la conexión y objetivos.
-	var box := VBoxContainer.new()
-	box.position = Vector2(10, 10)
-	box.add_theme_constant_override("separation", 6)
-	layer.add_child(box)
-	var clock := PanelContainer.new()
-	clock.theme_type_variation = "HudPanel"
-	box.add_child(clock)
-	var cbox := VBoxContainer.new()
-	cbox.add_theme_constant_override("separation", 0)
-	clock.add_child(cbox)
-	var crow := HBoxContainer.new()
-	crow.add_theme_constant_override("separation", 6)
-	cbox.add_child(crow)
-	_day_icon = TextureRect.new()
-	_day_icon.texture = Art.ui_icon("sun")
-	_day_icon.custom_minimum_size = Vector2(32, 32)
-	_day_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_day_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	crow.add_child(_day_icon)
-	_time_label = _hud_label(16, "Label")
-	_time_label.add_theme_font_override("font", UITheme.font_bold)
-	crow.add_child(_time_label)
-	_status_label = _hud_label(11, "MutedLabel")
-	_status_label.text = "Sin conexión"
-	cbox.add_child(_status_label)
-	_hover_label = _hud_label(11, "MutedLabel")
-	cbox.add_child(_hover_label)
-	var goals := PanelContainer.new()
-	goals.theme_type_variation = "HudPanel"
-	box.add_child(goals)
-	_goals_label = RichTextLabel.new()
-	_goals_label.bbcode_enabled = true
-	_goals_label.fit_content = true
-	_goals_label.scroll_active = false
-	_goals_label.custom_minimum_size = Vector2(250, 0)
-	_goals_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_goals_label.add_theme_font_size_override("normal_font_size", 13)
-	_goals_label.add_theme_font_size_override("bold_font_size", 13)
-	goals.add_child(_goals_label)
-	_menu = VBoxContainer.new()
-	box.add_child(_menu)
-
-	_sheet = ColonistSheet.new()
-	_sheet.anchor_left = 1.0
-	_sheet.anchor_right = 1.0
-	_sheet.offset_left = -ColonistSheet.WIDTH - 10
-	_sheet.offset_top = 10
-	layer.add_child(_sheet)
-	_sheet.close_requested.connect(func(): view.select(-1))
-	_build_toolbar(layer)
+	_menu = VBoxContainer.new()  # lo esconde el menú principal al cerrarse
+	_build_top_bar(layer)
+	_build_alerts(layer)
+	_build_bottom_bar(layer)
+	_build_research(layer)
 	_work_panel = WorkPanel.new()
 	_work_panel.setup(client)
-	_work_panel.anchor_top = 1.0
-	_work_panel.anchor_bottom = 1.0
-	_work_panel.offset_left = 290
-	_work_panel.offset_top = -470
+	_anchor_bottom_right(_work_panel)
 	layer.add_child(_work_panel)
+	_work_panel.visibility_changed.connect(func(): _side_panel_toggled(_work_panel))
+	_sheet = ColonistSheet.new()
+	_sheet.anchor_top = 1.0
+	_sheet.anchor_bottom = 1.0
+	_sheet.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_sheet.offset_left = 8
+	layer.add_child(_sheet)
+	_sheet.close_requested.connect(func(): view.select(-1))
+	_layout_bottom()
 	view.selection_changed.connect(func(id: int):
+		# Elegir un colono trae su ficha al frente: se cierran trabajos e investigación.
+		if id != -1:
+			_work_panel.hide()
+			_research_panel.hide()
 		_sheet.show_colonist(client.pawns.get(id, {}))
 		if _colonist_bar:
 			_colonist_bar.selected_id = id
 			_colonist_bar.refresh())
-	_build_alerts(layer)
-	_build_modes(layer)
-	_build_research(layer)
 	if args.has("show-research"):
 		_research_panel.show()
 		_refresh_research()
+	if args.has("open-category"):
+		_open_category.call_deferred(String(args["open-category"]))
 	var refresh := Timer.new()
 	refresh.wait_time = 0.5
 	refresh.autostart = true
@@ -665,22 +632,410 @@ func _build_ui() -> void:
 		_refresh_alerts()
 		_refresh_players()
 		_refresh_goals()
+		_refresh_resources()
 		_colonist_bar.refresh()
 		if _research_panel.visible:
 			_refresh_research()
-		if view.selected_id != -1 and _sheet.visible:
+		if view.selected_id != -1 and _sheet.visible and not _big_panel_open():
 			_sheet.show_colonist(client.pawns.get(view.selected_id, {})))
 	add_child(refresh)
 	view.hovered_cell_changed.connect(func(c: Vector2i):
 		_hover_label.text = "%s  %s" % [client.map.describe(c), c] if client.map and client.map.in_bounds(c) else "")
 
 
+const BOTTOM_BAR_H := 84
+const RESOURCES := [["madera", "Madera"], ["piedra", "Piedra"], ["bayas", "Bayas"], ["comida", "Comidas"], ["carne", "Carne"]]
+
+var _res_labels: Dictionary = {}
+var _goals_btn: Button
+var _goals_panel: PanelContainer
+var _day_bar: DayCycleBar
+var _tool_row: PanelContainer
+var _tool_rows: Dictionary = {}  # categoría -> HBoxContainer con sus herramientas
+var _cat_buttons: Dictionary = {}
+var _open_cat := ""
+var _work_btn: Button
+var _res_btn: Button
+
+
+func _vsep() -> VSeparator:
+	var s := VSeparator.new()
+	s.add_theme_constant_override("separation", 6)
+	return s
+
+
+func _small_icon(name: String, size := 32) -> TextureRect:
+	var ic := TextureRect.new()
+	ic.texture = Art.ui_icon(name)
+	ic.custom_minimum_size = Vector2(size, size)
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return ic
+
+
+## Barra fina de arriba: día y ciclo, recursos, objetivo, jugadores, modo,
+## velocidad y opciones (guardar).
+func _build_top_bar(layer: CanvasLayer) -> void:
+	var bar := PanelContainer.new()
+	bar.theme_type_variation = "TopBar"
+	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	layer.add_child(bar)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	bar.add_child(row)
+	# Día, hora, ciclo y temperatura.
+	_day_icon = _small_icon("sun", 28)
+	row.add_child(_day_icon)
+	_time_label = _hud_label(15, "Label")
+	_time_label.add_theme_font_override("font", UITheme.font_bold)
+	_time_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_time_label)
+	_day_bar = DayCycleBar.new()
+	_day_bar.custom_minimum_size = Vector2(96, 14)
+	_day_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_day_bar.tooltip_text = "Ciclo del día"
+	row.add_child(_day_bar)
+	row.add_child(_vsep())
+	# Recursos guardados en la colonia.
+	for r in RESOURCES:
+		var ic := _small_icon("item_" + r[0], 28)
+		ic.tooltip_text = r[1]
+		ic.mouse_filter = Control.MOUSE_FILTER_STOP
+		row.add_child(ic)
+		var l := _hud_label(14, "Label")
+		l.add_theme_font_override("font", UITheme.font_bold)
+		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		l.custom_minimum_size = Vector2(24, 0)
+		l.text = "0"
+		l.tooltip_text = r[1]
+		l.mouse_filter = Control.MOUSE_FILTER_STOP
+		row.add_child(l)
+		_res_labels[r[0]] = l
+	row.add_child(_vsep())
+	# Objetivo siguiente (clic: la lista completa).
+	_goals_btn = Button.new()
+	_goals_btn.theme_type_variation = "FlatBarButton"
+	_goals_btn.icon = Art.ui_icon("star")
+	_goals_btn.focus_mode = Control.FOCUS_NONE
+	_goals_btn.toggle_mode = true
+	_goals_btn.clip_text = true
+	_goals_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_goals_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_goals_btn.custom_minimum_size = Vector2(90, 0)
+	_goals_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_goals_btn.tooltip_text = "Objetivos de la colonia"
+	_goals_btn.toggled.connect(func(on: bool):
+		Sfx.ui_click()
+		_goals_panel.visible = on)
+	row.add_child(_goals_btn)
+	_players_label = RichTextLabel.new()
+	_players_label.bbcode_enabled = true
+	_players_label.fit_content = true
+	_players_label.scroll_active = false
+	_players_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_players_label.custom_minimum_size = Vector2(0, 0)
+	_players_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_players_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_players_label.add_theme_font_size_override("normal_font_size", 12)
+	row.add_child(_players_label)
+	row.add_child(_vsep())
+	# Modo y velocidad compartida.
+	_mode_label = Label.new()
+	_mode_label.text = "Supervisor"
+	_mode_label.hide()  # sólo se muestra encarnado
+	_mode_label.add_theme_font_override("font", UITheme.font_bold)
+	_mode_label.add_theme_color_override("font_color", UITheme.TITLE)
+	_mode_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_mode_label)
+	_possess_btn = Button.new()
+	_possess_btn.text = "Encarnar (E)"
+	_possess_btn.icon = Art.ui_icon("possess")
+	_possess_btn.focus_mode = Control.FOCUS_NONE
+	_possess_btn.add_theme_constant_override("icon_max_width", 22)
+	_possess_btn.pressed.connect(func():
+		Sfx.ui_click()
+		_toggle_possess())
+	row.add_child(_possess_btn)
+	for i in 4:
+		var b := Button.new()
+		b.theme_type_variation = "IconButton"
+		b.icon = Art.ui_icon(["pause", "play1", "play2", "play3"][i])
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(34, 30)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.add_theme_constant_override("icon_max_width", 24)
+		b.tooltip_text = "Pausa (Espacio)" if i == 0 else "Velocidad %d (tecla %d)" % [i, i]
+		var v := i
+		b.pressed.connect(func():
+			Sfx.ui_click()
+			Net.send_command(SimCommands.set_speed(v)))
+		row.add_child(b)
+		_speed_buttons.append(b)
+	row.add_child(_vsep())
+	# Opciones.
+	if sim != null or args.has("host") or not args.has("connect"):
+		var save_btn := _bar_icon_button("save", "Guardar la partida (F5 guarda rápido). Sólo el anfitrión.")
+		save_btn.pressed.connect(func():
+			if sim != null:
+				_save_game("%s/partida_%s.sav" % [SAVE_DIR, Time.get_datetime_string_from_system().replace(":", "-")])
+			else:
+				_show_toast("Sólo el anfitrión puede guardar"))
+		row.add_child(save_btn)
+	var pred_btn := _bar_icon_button("predator", "Prueba: suelta un rastrero en el borde del mapa")
+	pred_btn.pressed.connect(func(): Net.send_command(SimCommands.spawn_animal("rastrero")))
+	row.add_child(pred_btn)
+	# Debajo de la barra: lista de objetivos (se abre con el botón), aviso y pausa.
+	_goals_panel = PanelContainer.new()
+	_goals_panel.theme_type_variation = "HudPanel"
+	_goals_panel.position = Vector2(0, 48)
+	_goals_panel.hide()
+	layer.add_child(_goals_panel)
+	_goals_label = RichTextLabel.new()
+	_goals_label.bbcode_enabled = true
+	_goals_label.fit_content = true
+	_goals_label.scroll_active = false
+	_goals_label.custom_minimum_size = Vector2(290, 0)
+	_goals_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_goals_label.add_theme_font_size_override("normal_font_size", 13)
+	_goals_label.add_theme_font_size_override("bold_font_size", 13)
+	_goals_panel.add_child(_goals_label)
+	_goals_btn.resized.connect(func(): _goals_panel.position.x = _goals_btn.global_position.x)
+	var center := VBoxContainer.new()
+	center.anchor_left = 0.5
+	center.anchor_right = 0.5
+	center.offset_left = -300
+	center.offset_right = 300
+	center.offset_top = 52
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(center)
+	_toast = Label.new()
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.theme_type_variation = "HudLabel"
+	_toast.add_theme_font_override("font", UITheme.font_bold)
+	_toast.add_theme_font_size_override("font_size", 16)
+	center.add_child(_toast)
+	_pause_label = Label.new()
+	_pause_label.text = "— PAUSA —"
+	_pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_label.theme_type_variation = "HudLabel"
+	_pause_label.add_theme_font_override("font", UITheme.font_bold)
+	_pause_label.add_theme_font_size_override("font_size", 26)
+	_pause_label.add_theme_color_override("font_color", UITheme.TITLE)
+	_pause_label.add_theme_constant_override("outline_size", 6)
+	_pause_label.hide()
+	center.add_child(_pause_label)
+	view.possessed_changed.connect(func(id: int):
+		_mode_label.visible = id != -1
+		if id == -1:
+			_mode_label.text = "Supervisor"
+			_possess_btn.text = "Encarnar (E)"
+		else:
+			_mode_label.text = "Encarnado: %s" % String(client.pawns[id]["name"]).get_slice(" ", 0)
+			_possess_btn.text = "Soltar (E)"
+		_refresh_players())
+
+
+func _bar_icon_button(icon: String, tip: String) -> Button:
+	var b := Button.new()
+	b.theme_type_variation = "IconButton"
+	b.icon = Art.ui_icon(icon)
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(34, 30)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.add_theme_constant_override("icon_max_width", 24)
+	b.pressed.connect(Sfx.ui_click)
+	return b
+
+
+func _refresh_resources() -> void:
+	for def in _res_labels:
+		var n: int = client.layers.count_items(def)
+		var l: Label = _res_labels[def]
+		if l.text != str(n):
+			l.text = str(n)
+			l.add_theme_color_override("font_color", UITheme.TEXT if n > 0 else UITheme.TEXT_MUTED)
+	if _day_bar:
+		_day_bar.minute = int(client.state.get("minute_of_day", 720))
+		_day_bar.queue_redraw()
+
+
+## Franja de abajo: retratos de los colonos, categorías de órdenes y
+## construcción, trabajos e investigación, y la info de la celda bajo el mouse.
+func _build_bottom_bar(layer: CanvasLayer) -> void:
+	var bar := PanelContainer.new()
+	bar.theme_type_variation = "BottomBar"
+	bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bar.custom_minimum_size = Vector2(0, BOTTOM_BAR_H)
+	layer.add_child(bar)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	bar.add_child(row)
+	_colonist_bar = ColonistBar.new()
+	_colonist_bar.setup(client)
+	_colonist_bar.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_colonist_bar.picked.connect(func(id: int):
+		view.select(id)
+		view.focus_pawn(id))
+	row.add_child(_colonist_bar)
+	row.add_child(_vsep())
+	var left_fill := Control.new()
+	left_fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(left_fill)
+	# Categorías: cada una abre su fila de herramientas arriba de la barra.
+	var tool_group := ButtonGroup.new()
+	_tool_row = PanelContainer.new()
+	_tool_row.theme_type_variation = "HudPanel"
+	_tool_row.anchor_left = 0.5
+	_tool_row.anchor_right = 0.5
+	_tool_row.anchor_top = 1.0
+	_tool_row.anchor_bottom = 1.0
+	_tool_row.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_tool_row.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_tool_row.offset_bottom = -BOTTOM_BAR_H - 4
+	_tool_row.hide()
+	layer.add_child(_tool_row)
+	var rows := HBoxContainer.new()
+	_tool_row.add_child(rows)
+	for g in TOOLBAR:
+		var cat: String = g[0]
+		var cb := _tool_button(g[1], cat, g[2])
+		cb.toggle_mode = true
+		cb.pressed.connect(func(): _open_category(cat if _open_cat != cat else ""))
+		row.add_child(cb)
+		_cat_buttons[cat] = cb
+		var trow := HBoxContainer.new()
+		trow.add_theme_constant_override("separation", 3)
+		trow.hide()
+		rows.add_child(trow)
+		_tool_rows[cat] = trow
+		for t in g[3]:
+			var b := _tool_button(t[0], t[1], t[2])
+			b.toggle_mode = true
+			b.button_group = tool_group
+			b.button_pressed = t[0] == "select"
+			var tool_id: String = t[0]
+			b.pressed.connect(func(): view.set_tool(tool_id))
+			trow.add_child(b)
+			_tool_buttons[tool_id] = b
+	view.tool_changed.connect(func(t: String):
+		if _tool_buttons.has(t):
+			_tool_buttons[t].button_pressed = true)
+	row.add_child(_vsep())
+	_work_btn = _tool_button("work", "Trabajos", "Prioridades de trabajo de cada colono")
+	_work_btn.toggle_mode = true
+	_work_btn.toggled.connect(func(on: bool):
+		_work_panel.visible = on)
+	row.add_child(_work_btn)
+	_res_btn = _tool_button("mesa_investigacion", "Investigar", "Proyectos de investigación")
+	_res_btn.toggle_mode = true
+	_res_btn.toggled.connect(func(on: bool):
+		_research_panel.visible = on
+		if on:
+			_refresh_research())
+	row.add_child(_res_btn)
+	var right_fill := Control.new()
+	right_fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(right_fill)
+	row.add_child(_vsep())
+	var info := VBoxContainer.new()
+	info.custom_minimum_size = Vector2(170, 0)
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(info)
+	_hover_label = _hud_label(12, "Label")
+	_hover_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hover_label.custom_minimum_size = Vector2(170, 0)
+	info.add_child(_hover_label)
+	_status_label = _hud_label(11, "MutedLabel")
+	_status_label.text = "Sin conexión"
+	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_label.custom_minimum_size = Vector2(170, 0)
+	info.add_child(_status_label)
+
+
+func _open_category(cat: String) -> void:
+	_open_cat = cat
+	for c in _cat_buttons:
+		_cat_buttons[c].set_pressed_no_signal(c == cat)
+		_tool_rows[c].visible = c == cat
+	_tool_row.visible = cat != ""
+	if cat != "":
+		Sfx.play("ui_open", null, 0.4)
+		# Si la herramienta activa no es de esta categoría, se vuelve a Elegir.
+		var ids := []
+		for b in _tool_rows[cat].get_children():
+			ids.append(_tool_buttons.find_key(b))
+		if not view.tool in ids and view.tool != "select":
+			view.set_tool("select")
+	else:
+		view.set_tool("select")
+	_tool_row.reset_size()
+	_layout_bottom.call_deferred()
+
+
+## Ubica la ficha del colono arriba de la barra (y de la fila de herramientas si está abierta).
+func _layout_bottom() -> void:
+	if _sheet == null:
+		return
+	var lift := BOTTOM_BAR_H + 4
+	if _tool_row.visible and _tool_row.get_rect().position.x < _sheet.offset_left + _sheet.size.x:
+		lift += int(_tool_row.size.y) + 4
+	_sheet.offset_bottom = -lift
+	_sheet.offset_top = -lift
+
+
+func _anchor_bottom_right(c: Control) -> void:
+	c.anchor_left = 1.0
+	c.anchor_right = 1.0
+	c.anchor_top = 1.0
+	c.anchor_bottom = 1.0
+	c.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	c.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	c.offset_right = -8
+	c.offset_bottom = -BOTTOM_BAR_H - 4
+
+
+func _big_panel_open() -> bool:
+	return (_work_panel != null and _work_panel.visible) or (_research_panel != null and _research_panel.visible)
+
+
+## Trabajos e investigación ocupan el mismo lugar: abrir uno cierra el otro, y
+## mientras alguno está abierto la ficha del colono se guarda.
+func _side_panel_toggled(p: Control) -> void:
+	if _sheet:
+		if _big_panel_open():
+			_sheet.hide()
+		elif view.selected_id != -1:
+			_sheet.show_colonist(client.pawns.get(view.selected_id, {}))
+	if not p.visible:
+		if p == _work_panel and _work_btn:
+			_work_btn.set_pressed_no_signal(false)
+		elif p == _research_panel and _res_btn:
+			_res_btn.set_pressed_no_signal(false)
+		return
+	Sfx.play("ui_open", null, 0.5)
+	var other: Control = _research_panel if p == _work_panel else _work_panel
+	if other and other.visible:
+		other.hide()
+	if p == _work_panel and _work_btn:
+		_work_btn.set_pressed_no_signal(true)
+	elif p == _research_panel and _res_btn:
+		_res_btn.set_pressed_no_signal(true)
+
+
+## Categorías de la barra de abajo: [nombre, ícono, ayuda, herramientas].
 const TOOLBAR := [
-	["Órdenes", [["select", "Elegir", "Elegir y mandar colonos (Esc)"], ["cut", "Talar", "Marcar árboles para talar"],
-		["mine", "Minar", "Marcar rocas para picar"], ["harvest", "Juntar", "Marcar arbustos para recolectar bayas"],
-		["cancel", "Cancelar", "Quitar órdenes del área"]]],
-	["Zonas", [["stockpile", "Almacén", "Zona donde se guardan las cosas"], ["unstockpile", "Quitar", "Borrar zona de almacén"]]],
-	["Construir", [["pared", "Pared", "Pared de madera (marcá el borde del cuarto)"],
+	["Órdenes", "cut", "Talar, minar, juntar y cancelar órdenes", [["select", "Elegir", "Elegir y mandar colonos (Esc)"],
+		["cut", "Talar", "Marcar árboles para talar"], ["mine", "Minar", "Marcar rocas para picar"],
+		["harvest", "Juntar", "Marcar arbustos para recolectar bayas"], ["cancel", "Cancelar", "Quitar órdenes del área"]]],
+	["Zonas", "stockpile", "Zonas de almacén", [["stockpile", "Almacén", "Zona donde se guardan las cosas"],
+		["unstockpile", "Quitar", "Borrar zona de almacén"]]],
+	["Construir", "pared", "Paredes, puertas, muebles y fogata", [["pared", "Pared", "Pared de madera (marcá el borde del cuarto)"],
 		["pared_piedra", "Piedra", "Pared de piedra (requiere Albañilería)"], ["puerta", "Puerta", "Puerta de madera"],
 		["cama", "Cama", "Cama: se duerme y se cura mejor"], ["fogata", "Fogata", "Calor, luz y cocina"],
 		["mesa_investigacion", "Mesa", "Mesa de investigación"]]],
@@ -696,115 +1051,33 @@ func _tool_button(icon: String, text: String, tip: String) -> Button:
 	b.expand_icon = false
 	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	b.custom_minimum_size = Vector2(56, 58)
+	b.custom_minimum_size = Vector2(62, 60)
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_constant_override("icon_max_width", 32)
 	b.pressed.connect(Sfx.ui_click)
 	return b
 
 
-func _build_toolbar(layer: CanvasLayer) -> void:
-	var panel := PanelContainer.new()
-	panel.theme_type_variation = "HudPanel"
-	panel.anchor_left = 0.5
-	panel.anchor_right = 0.5
-	panel.anchor_top = 1.0
-	panel.anchor_bottom = 1.0
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	panel.offset_bottom = -6
-	layer.add_child(panel)
-	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 3)
-	panel.add_child(bar)
-	var group := ButtonGroup.new()
-	for g in TOOLBAR:
-		var col := VBoxContainer.new()
-		col.add_theme_constant_override("separation", 1)
-		var head := Label.new()
-		head.text = g[0].to_upper()
-		head.theme_type_variation = "MutedLabel"
-		head.add_theme_font_size_override("font_size", 10)
-		head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		col.add_child(head)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 2)
-		col.add_child(row)
-		for t in g[1]:
-			var b := _tool_button(t[0], t[1], t[2])
-			b.toggle_mode = true
-			b.button_group = group
-			b.button_pressed = t[0] == "select"
-			var tool_id: String = t[0]
-			b.pressed.connect(func(): view.set_tool(tool_id))
-			row.add_child(b)
-			_tool_buttons[tool_id] = b
-		bar.add_child(col)
-		bar.add_child(VSeparator.new())
-	view.tool_changed.connect(func(t: String):
-		if _tool_buttons.has(t):
-			_tool_buttons[t].button_pressed = true)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 1)
-	var head := Label.new()
-	head.text = "COLONIA"
-	head.theme_type_variation = "MutedLabel"
-	head.add_theme_font_size_override("font_size", 10)
-	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(head)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 2)
-	col.add_child(row)
-	bar.add_child(col)
-	var work_btn := _tool_button("work", "Trabajos", "Prioridades de trabajo de cada colono")
-	work_btn.toggle_mode = true
-	work_btn.toggled.connect(func(on: bool):
-		_work_panel.visible = on
-		if on:
-			Sfx.play("ui_open", null, 0.5))
-	row.add_child(work_btn)
-	var res_btn := _tool_button("mesa_investigacion", "Investigar", "Proyectos de investigación")
-	res_btn.toggle_mode = true
-	res_btn.toggled.connect(func(on: bool):
-		_research_panel.visible = on
-		if on:
-			Sfx.play("ui_open", null, 0.5)
-			_refresh_research())
-	row.add_child(res_btn)
-	if sim != null or args.has("host") or not args.has("connect"):
-		var save_btn := _tool_button("save", "Guardar", "Guarda la partida (F5 guarda rápido). Sólo el anfitrión.")
-		save_btn.pressed.connect(func():
-			if sim != null:
-				_save_game("%s/partida_%s.sav" % [SAVE_DIR, Time.get_datetime_string_from_system().replace(":", "-")])
-			else:
-				_show_toast("Sólo el anfitrión puede guardar"))
-		row.add_child(save_btn)
-	var pred_btn := _tool_button("predator", "Rastrero", "Prueba: suelta un depredador en el borde del mapa")
-	pred_btn.pressed.connect(func(): Net.send_command(SimCommands.spawn_animal("rastrero")))
-	row.add_child(pred_btn)
-
-
-## Sucesos (tarjetas que aparecen y se apagan) y alertas fijas, abajo a la izquierda.
+## Sucesos (tarjetas que aparecen y se apagan) y alertas fijas, arriba a la derecha.
 func _build_alerts(layer: CanvasLayer) -> void:
 	var box := VBoxContainer.new()
-	box.anchor_top = 1.0
-	box.anchor_bottom = 1.0
-	box.offset_left = 10
-	box.offset_top = -420
-	box.offset_bottom = -92
-	box.custom_minimum_size = Vector2(380, 0)
-	box.alignment = BoxContainer.ALIGNMENT_END
+	box.anchor_left = 1.0
+	box.anchor_right = 1.0
+	box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	box.offset_right = -8
+	box.offset_top = 50
+	box.custom_minimum_size = Vector2(300, 0)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_theme_constant_override("separation", 4)
 	layer.add_child(box)
-	_event_box = VBoxContainer.new()
-	_event_box.add_theme_constant_override("separation", 3)
-	_event_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(_event_box)
 	_alert_box = VBoxContainer.new()
 	_alert_box.add_theme_constant_override("separation", 3)
 	_alert_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(_alert_box)
+	_event_box = VBoxContainer.new()
+	_event_box.add_theme_constant_override("separation", 3)
+	_event_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_event_box)
 	# Compatibilidad: estas etiquetas existen pero ya no se muestran.
 	_events_label = Label.new()
 	_alerts_label = RichTextLabel.new()
@@ -851,7 +1124,7 @@ func _card(icon: String, text: String, tint: Color) -> PanelContainer:
 	var l := Label.new()
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size = Vector2(320, 0)
+	l.custom_minimum_size = Vector2(240, 0)
 	l.add_theme_font_size_override("font_size", 13)
 	l.add_theme_color_override("font_color", tint)
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -879,109 +1152,12 @@ func _add_event_card(text: String) -> void:
 		Sfx.play("alert" if threat else "event", null, 0.7, 0.0)
 
 
-## Modo (Supervisor / Encarnado), velocidad compartida, jugadores y retratos, arriba al centro.
-func _build_modes(layer: CanvasLayer) -> void:
-	var top := VBoxContainer.new()
-	top.anchor_left = 0.5
-	top.anchor_right = 0.5
-	top.offset_left = -300
-	top.offset_right = 300
-	top.offset_top = 8
-	top.alignment = BoxContainer.ALIGNMENT_BEGIN
-	top.add_theme_constant_override("separation", 4)
-	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(top)
-	var center := CenterContainer.new()
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(center)
-	var panel := PanelContainer.new()
-	panel.theme_type_variation = "HudPanel"
-	center.add_child(panel)
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 4)
-	panel.add_child(row)
-	_mode_label = Label.new()
-	_mode_label.text = "Supervisor"
-	_mode_label.add_theme_font_override("font", UITheme.font_bold)
-	_mode_label.add_theme_color_override("font_color", UITheme.TITLE)
-	row.add_child(_mode_label)
-	_possess_btn = Button.new()
-	_possess_btn.text = "Encarnar (E)"
-	_possess_btn.icon = Art.ui_icon("possess")
-	_possess_btn.focus_mode = Control.FOCUS_NONE
-	_possess_btn.pressed.connect(func():
-		Sfx.ui_click()
-		_toggle_possess())
-	row.add_child(_possess_btn)
-	row.add_child(VSeparator.new())
-	for i in 4:
-		var b := Button.new()
-		b.theme_type_variation = "IconButton"
-		b.icon = Art.ui_icon(["pause", "play1", "play2", "play3"][i])
-		b.toggle_mode = true
-		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(32, 30)
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.tooltip_text = "Pausa (Espacio)" if i == 0 else "Velocidad %d (tecla %d)" % [i, i]
-		var v := i
-		b.pressed.connect(func():
-			Sfx.ui_click()
-			Net.send_command(SimCommands.set_speed(v)))
-		row.add_child(b)
-		_speed_buttons.append(b)
-	_players_label = RichTextLabel.new()
-	_players_label.bbcode_enabled = true
-	_players_label.fit_content = true
-	_players_label.scroll_active = false
-	_players_label.custom_minimum_size = Vector2(600, 0)
-	_players_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_players_label.add_theme_font_size_override("normal_font_size", 13)
-	_players_label.add_theme_color_override("font_outline_color", Color("120e0c"))
-	_players_label.add_theme_constant_override("outline_size", 4)
-	top.add_child(_players_label)
-	_colonist_bar = ColonistBar.new()
-	_colonist_bar.setup(client)
-	_colonist_bar.picked.connect(func(id: int): view.focus_pawn(id))
-	top.add_child(_colonist_bar)
-	_toast = Label.new()
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.theme_type_variation = "HudLabel"
-	_toast.add_theme_font_override("font", UITheme.font_bold)
-	_toast.add_theme_font_size_override("font_size", 16)
-	top.add_child(_toast)
-	_pause_label = Label.new()
-	_pause_label.text = "— PAUSA —"
-	_pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pause_label.theme_type_variation = "HudLabel"
-	_pause_label.add_theme_font_override("font", UITheme.font_bold)
-	_pause_label.add_theme_font_size_override("font_size", 26)
-	_pause_label.add_theme_color_override("font_color", UITheme.TITLE)
-	_pause_label.add_theme_constant_override("outline_size", 6)
-	_pause_label.hide()
-	top.add_child(_pause_label)
-	view.possessed_changed.connect(func(id: int):
-		if id == -1:
-			_mode_label.text = "Supervisor"
-			_possess_btn.text = "Encarnar (E)"
-		else:
-			_mode_label.text = "Encarnado: %s" % client.pawns[id]["name"]
-			_possess_btn.text = "Soltar (E)"
-		_refresh_players())
-
-
 ## Panel de investigación: proyectos, avance y cuál se está investigando.
 func _build_research(layer: CanvasLayer) -> void:
 	_research_panel = PanelContainer.new()
-	_research_panel.anchor_top = 1.0
-	_research_panel.anchor_bottom = 1.0
-	_research_panel.anchor_left = 0.5
-	_research_panel.anchor_right = 0.5
-	_research_panel.offset_left = -230
-	_research_panel.offset_right = 230
-	_research_panel.offset_top = -420
-	_research_panel.offset_bottom = -96
+	_anchor_bottom_right(_research_panel)
 	layer.add_child(_research_panel)
+	_research_panel.visibility_changed.connect(func(): _side_panel_toggled(_research_panel))
 	_research_box = VBoxContainer.new()
 	_research_box.add_theme_constant_override("separation", 8)
 	_research_panel.add_child(_research_box)
@@ -1068,13 +1244,19 @@ func _refresh_goals() -> void:
 	]
 	var done := goals.filter(func(g): return g[1]).size()
 	var lines := ["[color=#f0c05a][b]OBJETIVOS[/b][/color]  [color=#a39a8e]%d de %d[/color]" % [done, goals.size()]]
-	var shown := 0
+	var next := ""
 	for g in goals:
 		if g[1]:
 			lines.append("[color=#9cc05a]✓ %s[/color]" % g[0])
-		elif shown < 2:
+		else:
 			lines.append("[color=#efe3c8]○ %s[/color]" % g[0])
-			shown += 1
+			if next == "":
+				next = g[0]
+	var btn_text := "%s  (%d/%d)" % [next, done, goals.size()] if next != "" else "¡Objetivos cumplidos! (%d/%d)" % [done, goals.size()]
+	if _goals_btn and _goals_btn.text != btn_text:
+		_goals_btn.text = btn_text
+		_goals_btn.tooltip_text = "Próximo objetivo: %s
+Clic: ver todos" % next if next != "" else "Objetivos"
 	var text := "\n".join(lines)
 	if text != _goals_label.text:
 		_goals_label.text = text
@@ -1119,9 +1301,10 @@ func _refresh_players() -> void:
 	for peer in players:
 		var info: Dictionary = players[peer]
 		var id := client.pawn_of(int(peer))
-		var who := " (%s)" % client.pawns[id]["name"] if id != -1 else " (supervisa)"
+		var who := " (%s)" % String(client.pawns[id]["name"]).get_slice(" ", 0) if id != -1 else ""
 		parts.append("[color=#%s]%s[/color][color=#a39a8e]%s[/color]" % [info["color"], info["name"], who])
-	var text := "[center]%s[/center]" % " · ".join(parts)
+	# Solo, no hace falta decir quién está: se muestra cuando hay más de un jugador.
+	var text := " · ".join(parts) if parts.size() > 1 else ""
 	if text != _players_label.text:
 		_players_label.text = text
 

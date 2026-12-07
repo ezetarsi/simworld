@@ -49,7 +49,7 @@ Queda `Simworld.exe` (con todo adentro) y `Simworld.console.exe`, que abre adem�
 
 WASD o flechas: mover cámara · Rueda: zoom · Botón del medio: arrastrar · Clic izquierdo: elegir colono · Clic derecho: mandarlo a esa celda.
 
-Barra de herramientas (abajo): Talar, Minar, Recolectar, Cancelar, Almacén, Quitar almacén, Pared (marca el borde del área), Puerta, Cama, Fogata. Se arrastra con clic izquierdo; Esc o clic derecho vuelve a Seleccionar. "Trabajos" abre la grilla de prioridades (1 = primero, — = no lo hace). "Rastrero (prueba)" suelta un depredador en el borde del mapa.
+Interfaz: arriba, una barra fina con el día y su ciclo, los recursos guardados, el próximo objetivo (clic: todos), Encarnar, la velocidad y Guardar. Abajo, los retratos de los colonos, las categorías Órdenes (Talar, Minar, Juntar, Cancelar), Zonas (Almacén, Quitar) y Construir (Pared, Piedra, Puerta, Cama, Fogata, Mesa), que abren su fila de herramientas, y los paneles de Trabajos e Investigación. Al elegir un colono aparece su ficha abajo a la izquierda, en tres columnas. Se arrastra con clic izquierdo; Esc o clic derecho vuelve a Elegir. El rastrero de prueba se suelta desde el ícono de la barra de arriba.
 
 Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién se desangra, quién está caído, quién murió). La ficha del colono tiene una sección Salud con cada herida, su tratamiento e infección, la sangre perdida, el dolor y las capacidades.
 

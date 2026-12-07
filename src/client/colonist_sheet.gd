@@ -2,41 +2,62 @@ class_name ColonistSheet
 extends PanelContainer
 ## Ficha del colono elegido: quién es, de dónde viene, cómo es y qué sabe hacer.
 
-const WIDTH := 360
+const HEIGHT := 236
+## Ancho de cada columna: 1) quién es, estado y salud; 2) historia, rasgos y
+## personalidad; 3) habilidades.
+const COLS := [290, 300, 250]
 const PASSION_TEXT := ["", "  interés", "  pasión"]
 const PASSION_COLORS := [Color(0, 0, 0, 0), Color("e8c25a"), Color("ff8a3d")]
 
 signal close_requested
 
 var _box: VBoxContainer
+var _col_w := 280
+var _cols: Array = []  # [ScrollContainer, VBoxContainer]
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(WIDTH, 0)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(WIDTH - 28, 520)
-	add_child(scroll)
-	_box = VBoxContainer.new()
-	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_box.add_theme_constant_override("separation", 6)
-	scroll.add_child(_box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	add_child(row)
+	for i in COLS.size():
+		if i > 0:
+			row.add_child(VSeparator.new())
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.custom_minimum_size = Vector2(COLS[i], HEIGHT)
+		row.add_child(scroll)
+		var box := VBoxContainer.new()
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_theme_constant_override("separation", 4)
+		scroll.add_child(box)
+		_cols.append([scroll, box])
 	hide()
 
 
+func _use_col(i: int) -> void:
+	_box = _cols[i][1]
+	_col_w = COLS[i] - 14
+
+
 func show_colonist(pawn: Dictionary) -> void:
-	for c in _box.get_children():
-		c.queue_free()
+	# Se rearma seguido para mostrar datos frescos: se guarda dónde estaba cada columna.
+	var scrolls := []
+	for c in _cols:
+		scrolls.append(c[0].scroll_vertical)
+		for ch in c[1].get_children():
+			ch.queue_free()
 	var bio: Dictionary = pawn.get("bio", {})
 	if bio.is_empty():
 		hide()
 		return
+	_use_col(0)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 10)
 	var portrait := Portrait.new()
 	portrait.look = PawnLook.make(pawn.get("name", ""), int(bio["age"]))
 	portrait.dead = pawn.get("dead", false)
-	portrait.custom_minimum_size = Vector2(88, 88)
+	portrait.custom_minimum_size = Vector2(64, 64)
 	portrait.clip_contents = true
 	head.add_child(portrait)
 	var hv := VBoxContainer.new()
@@ -46,7 +67,7 @@ func show_colonist(pawn: Dictionary) -> void:
 	var tl := Label.new()
 	tl.text = ColonistGen.full_name(bio)
 	tl.theme_type_variation = "TitleLabel"
-	tl.add_theme_font_size_override("font_size", 20)
+	tl.add_theme_font_size_override("font_size", 18)
 	hv.add_child(tl)
 	var sub := Label.new()
 	sub.text = "%d años · %.0f °C" % [bio["age"], pawn.get("temp", 0.0)]
@@ -82,6 +103,7 @@ func show_colonist(pawn: Dictionary) -> void:
 
 	_health_section(pawn)
 
+	_use_col(1)
 	_section("Historia")
 	for slot in ["childhood", "adulthood"]:
 		var b: Dictionary = Defs.get_def("backstories", bio[slot])
@@ -107,10 +129,13 @@ func show_colonist(pawn: Dictionary) -> void:
 		traits_text.append(ColonistGen.personality_label(axis, bio["personality"][axis]))
 	_text(" · ".join(traits_text))
 
+	_use_col(2)
 	_section("Habilidades")
 	for sk in bio["skills"]:
 		_skill_row(sk, bio["skills"][sk], sk in bio["disabled"])
 	show()
+	for i in _cols.size():
+		_cols[i][0].set_deferred("scroll_vertical", scrolls[i])
 
 
 func _health_section(pawn: Dictionary) -> void:
@@ -166,14 +191,14 @@ func _bar_row(label: String, value: float, color: Color) -> void:
 	var row := HBoxContainer.new()
 	var l := Label.new()
 	l.text = label
-	l.custom_minimum_size = Vector2(100, 0)
+	l.custom_minimum_size = Vector2(86, 0)
 	l.add_theme_font_size_override("font_size", 13)
 	row.add_child(l)
 	var bar := ProgressBar.new()
 	bar.max_value = 1.0
 	bar.value = value
 	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(160, 12)
+	bar.custom_minimum_size = Vector2(130, 12)
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_theme_stylebox_override("fill", _fill(color))
 	row.add_child(bar)
@@ -214,14 +239,14 @@ class Portrait extends Control:
 		var col := Color(0.55, 0.52, 0.5) if dead else Color.WHITE
 		for l in PawnLook.layers(look, 0):
 			var tint: Color = l[1] if l[1] != null else Color.WHITE
-			draw_texture_rect_region(Art.char_layer(l[0]), Rect2(Vector2(-4, -6), Vector2(96, 96)), Rect2(0, 0, 32, 32), tint * col)
+			draw_texture_rect_region(Art.char_layer(l[0]), Rect2(Vector2(0, -2), Vector2(64, 64)), Rect2(0, 0, 32, 32), tint * col)
 
 
 func _text(text: String, quiet: bool = false, color: Color = Color.WHITE) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size = Vector2(WIDTH - 40, 0)
+	l.custom_minimum_size = Vector2(_col_w, 0)
 	l.add_theme_font_size_override("font_size", 13)
 	if quiet:
 		l.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
@@ -235,14 +260,14 @@ func _skill_row(skill_id: String, info: Dictionary, disabled: bool) -> void:
 	var row := HBoxContainer.new()
 	var name_l := Label.new()
 	name_l.text = Defs.get_def("skills", skill_id).get("name", skill_id)
-	name_l.custom_minimum_size = Vector2(100, 0)
+	name_l.custom_minimum_size = Vector2(84, 0)
 	name_l.add_theme_font_size_override("font_size", 13)
 	row.add_child(name_l)
 	var bar := ProgressBar.new()
 	bar.max_value = ColonistGen.MAX_SKILL
 	bar.value = info["level"]
 	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(120, 14)
+	bar.custom_minimum_size = Vector2(90, 12)
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_theme_stylebox_override("fill", _fill(Color("5b8fb0") if not disabled else Color("555050")))
 	row.add_child(bar)

@@ -141,6 +141,44 @@ static func build() -> Theme:
 		t.set_stylebox(st, "IconButton", _box("button_" + st, 4, 6, 4))
 	t.set_stylebox("hover_pressed", "IconButton", _box("button_pressed", 4, 6, 4))
 	t.set_font_size("font_size", "IconButton", 11)
+	# Barras de arriba y de abajo: cuero oscuro de lado a lado con filo de latón.
+	var top := StyleBoxFlat.new()
+	top.bg_color = Color("1c1715")
+	top.border_color = Color("8a6a3e")
+	top.border_width_bottom = 2
+	top.shadow_color = Color(0, 0, 0, 0.35)
+	top.shadow_size = 4
+	top.content_margin_left = 10
+	top.content_margin_right = 10
+	top.content_margin_top = 4
+	top.content_margin_bottom = 4
+	t.set_type_variation("TopBar", "PanelContainer")
+	t.set_stylebox("panel", "TopBar", top)
+	var bottom: StyleBoxFlat = top.duplicate()
+	bottom.border_width_bottom = 0
+	bottom.border_width_top = 2
+	bottom.content_margin_top = 6
+	bottom.content_margin_bottom = 6
+	t.set_type_variation("BottomBar", "PanelContainer")
+	t.set_stylebox("panel", "BottomBar", bottom)
+	# Botón plano para la barra de arriba (objetivo).
+	t.set_type_variation("FlatBarButton", "Button")
+	var flat := StyleBoxEmpty.new()
+	flat.content_margin_left = 4
+	flat.content_margin_right = 4
+	var flat_h := StyleBoxFlat.new()
+	flat_h.bg_color = Color(1, 1, 1, 0.06)
+	flat_h.set_corner_radius_all(3)
+	flat_h.content_margin_left = 4
+	flat_h.content_margin_right = 4
+	t.set_stylebox("normal", "FlatBarButton", flat)
+	t.set_stylebox("hover", "FlatBarButton", flat_h)
+	t.set_stylebox("pressed", "FlatBarButton", flat_h)
+	t.set_stylebox("hover_pressed", "FlatBarButton", flat_h)
+	t.set_color("font_pressed_color", "FlatBarButton", TITLE)
+	t.set_color("font_hover_pressed_color", "FlatBarButton", TITLE)
+	t.set_constant("icon_max_width", "FlatBarButton", 22)
+	t.set_font_size("font_size", "FlatBarButton", 13)
 	t.set_type_variation("TitleBar", "PanelContainer")
 	t.set_stylebox("panel", "TitleBar", _box("title", 3, 8, 3))
 	_theme = t
