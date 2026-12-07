@@ -23,6 +23,7 @@ extends Node
 ##   --predator-at=N         (anfitrión o servidor) suelta un rastrero en el tick N
 ##   --zoom=N                zoom inicial de la cámara (0 = 0,5x ... 4 = 2x ... 6 = 4x)
 ##   --open-category=Nombre  abre una categoría de la barra de abajo (Órdenes, Zonas, Construir)
+##   --test-ui               aprieta los botones de abajo una y otra vez y verifica que ningún panel se salga de la pantalla
 ##   --showcase              (anfitrión o servidor) arma al toque una base de muestra para capturas:
 ##                           cuarto de madera con puerta y camas, pared de piedra, fogata, mesa,
 ##                           almacén con objetos, órdenes y un plano a medio hacer
@@ -493,6 +494,39 @@ func _start_test_possess() -> void:
 	_test_possess_state = "encarnando"
 
 
+## Prueba de interfaz: abre y cierra categorías, trabajos, investigación y fichas
+## muchas veces; ningún panel visible puede quedar fuera de la pantalla.
+var _ui_steps := 0  # (los lambdas copian las variables locales: el contador va afuera)
+
+
+func _start_test_ui() -> void:
+	var t := Timer.new()
+	t.wait_time = 0.15
+	t.autostart = true
+	add_child(t)
+	t.timeout.connect(func():
+		if client.pawns.is_empty():
+			return
+		# Se revisa lo que dejó el clic anterior: los contenedores se acomodan al frame siguiente.
+		var screen := get_viewport().get_visible_rect()
+		for c: Control in [_sheet, _work_panel, _research_panel, _tool_row]:
+			if c.is_visible_in_tree() and not screen.grow(1).encloses(c.get_global_rect()):
+				Log.error("prueba", "FALLA: %s quedó fuera de la pantalla: %s (paso %d)" % [c.get_class(), c.get_global_rect(), _ui_steps])
+				get_tree().quit(2)
+				return
+		_ui_steps += 1
+		match _ui_steps % 6:
+			0: _open_category(["Órdenes", "Zonas", "Construir", ""][(_ui_steps / 6) % 4])
+			1: _work_btn.button_pressed = not _work_btn.button_pressed
+			2: _res_btn.button_pressed = not _res_btn.button_pressed
+			3: view.select(client.pawns.keys()[_ui_steps % client.pawns.size()])
+			4: _refresh_research()
+			5: _work_panel.refresh()
+		if _ui_steps >= 120:
+			Log.info("prueba", "OK: 120 clics en la barra de abajo y todos los paneles siguen en pantalla")
+			get_tree().quit(0))
+
+
 func _check_test_possess() -> void:
 	match _test_possess_state:
 		"encarnando":
@@ -600,17 +634,43 @@ func _build_ui() -> void:
 	_build_research(layer)
 	_work_panel = WorkPanel.new()
 	_work_panel.setup(client)
-	_anchor_bottom_right(_work_panel)
-	layer.add_child(_work_panel)
 	_work_panel.visibility_changed.connect(func(): _side_panel_toggled(_work_panel))
 	_sheet = ColonistSheet.new()
-	_sheet.anchor_top = 1.0
-	_sheet.anchor_bottom = 1.0
-	_sheet.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_sheet.offset_left = 8
-	layer.add_child(_sheet)
 	_sheet.close_requested.connect(func(): view.select(-1))
-	_layout_bottom()
+	# Todo lo que se abre abajo vive en contenedores: así cada panel se acomoda
+	# solo, se achica cuando cambia su contenido y nunca se va de la pantalla.
+	var dock := MarginContainer.new()
+	dock.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dock.add_theme_constant_override("margin_left", 8)
+	dock.add_theme_constant_override("margin_right", 8)
+	dock.add_theme_constant_override("margin_top", 48)
+	dock.add_theme_constant_override("margin_bottom", BOTTOM_BAR_H + 4)
+	layer.add_child(dock)
+	var col := VBoxContainer.new()
+	col.alignment = BoxContainer.ALIGNMENT_END
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 4)
+	dock.add_child(col)
+	var panels := HBoxContainer.new()
+	panels.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(panels)
+	for c: Control in [_sheet, _work_panel, _research_panel]:
+		c.size_flags_vertical = Control.SIZE_SHRINK_END
+	panels.add_child(_sheet)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panels.add_child(gap)
+	panels.add_child(_work_panel)
+	panels.add_child(_research_panel)
+	var tools := HBoxContainer.new()
+	tools.alignment = BoxContainer.ALIGNMENT_CENTER
+	tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(tools)
+	tools.add_child(_tool_row)
+	# Los paneles quedan detrás de las barras (las barras se agregaron antes): las subimos.
+	layer.move_child(dock, 0)
 	view.selection_changed.connect(func(id: int):
 		# Elegir un colono trae su ficha al frente: se cierran trabajos e investigación.
 		if id != -1:
@@ -623,6 +683,8 @@ func _build_ui() -> void:
 	if args.has("show-research"):
 		_research_panel.show()
 		_refresh_research()
+	if args.has("test-ui"):
+		_start_test_ui()
 	if args.has("open-category"):
 		_open_category.call_deferred(String(args["open-category"]))
 	var refresh := Timer.new()
@@ -888,17 +950,9 @@ func _build_bottom_bar(layer: CanvasLayer) -> void:
 	row.add_child(left_fill)
 	# Categorías: cada una abre su fila de herramientas arriba de la barra.
 	var tool_group := ButtonGroup.new()
-	_tool_row = PanelContainer.new()
+	_tool_row = PanelContainer.new()  # va adentro del dock de abajo (ver _build_ui)
 	_tool_row.theme_type_variation = "HudPanel"
-	_tool_row.anchor_left = 0.5
-	_tool_row.anchor_right = 0.5
-	_tool_row.anchor_top = 1.0
-	_tool_row.anchor_bottom = 1.0
-	_tool_row.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_tool_row.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_tool_row.offset_bottom = -BOTTOM_BAR_H - 4
 	_tool_row.hide()
-	layer.add_child(_tool_row)
 	var rows := HBoxContainer.new()
 	_tool_row.add_child(rows)
 	for g in TOOLBAR:
@@ -974,30 +1028,6 @@ func _open_category(cat: String) -> void:
 			view.set_tool("select")
 	else:
 		view.set_tool("select")
-	_tool_row.reset_size()
-	_layout_bottom.call_deferred()
-
-
-## Ubica la ficha del colono arriba de la barra (y de la fila de herramientas si está abierta).
-func _layout_bottom() -> void:
-	if _sheet == null:
-		return
-	var lift := BOTTOM_BAR_H + 4
-	if _tool_row.visible and _tool_row.get_rect().position.x < _sheet.offset_left + _sheet.size.x:
-		lift += int(_tool_row.size.y) + 4
-	_sheet.offset_bottom = -lift
-	_sheet.offset_top = -lift
-
-
-func _anchor_bottom_right(c: Control) -> void:
-	c.anchor_left = 1.0
-	c.anchor_right = 1.0
-	c.anchor_top = 1.0
-	c.anchor_bottom = 1.0
-	c.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	c.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	c.offset_right = -8
-	c.offset_bottom = -BOTTOM_BAR_H - 4
 
 
 func _big_panel_open() -> bool:
@@ -1154,9 +1184,7 @@ func _add_event_card(text: String) -> void:
 
 ## Panel de investigación: proyectos, avance y cuál se está investigando.
 func _build_research(layer: CanvasLayer) -> void:
-	_research_panel = PanelContainer.new()
-	_anchor_bottom_right(_research_panel)
-	layer.add_child(_research_panel)
+	_research_panel = PanelContainer.new()  # va adentro del dock de abajo (ver _build_ui)
 	_research_panel.visibility_changed.connect(func(): _side_panel_toggled(_research_panel))
 	_research_box = VBoxContainer.new()
 	_research_box.add_theme_constant_override("separation", 8)
@@ -1166,6 +1194,7 @@ func _build_research(layer: CanvasLayer) -> void:
 
 func _refresh_research() -> void:
 	for c in _research_box.get_children():
+		_research_box.remove_child(c)
 		c.queue_free()
 	var r: Dictionary = client.state.get("research", {"current": "", "progress": {}, "done": []})
 	var title := Label.new()
@@ -1344,6 +1373,7 @@ func _refresh_alerts() -> void:
 		return
 	_alert_keys = keys
 	for c in _alert_box.get_children():
+		_alert_box.remove_child(c)
 		c.queue_free()
 	for it in items:
 		_alert_box.add_child(_card(it[0], it[1], it[2]))

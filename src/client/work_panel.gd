@@ -38,6 +38,7 @@ func _works() -> Array:
 
 func refresh() -> void:
 	for c in _grid.get_children():
+		_grid.remove_child(c)
 		c.queue_free()
 	var works := _works()
 	_grid.columns = works.size() + 1

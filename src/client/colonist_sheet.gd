@@ -46,6 +46,7 @@ func show_colonist(pawn: Dictionary) -> void:
 	for c in _cols:
 		scrolls.append(c[0].scroll_vertical)
 		for ch in c[1].get_children():
+			c[1].remove_child(ch)
 			ch.queue_free()
 	var bio: Dictionary = pawn.get("bio", {})
 	if bio.is_empty():
