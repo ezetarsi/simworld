@@ -145,7 +145,7 @@ func _diff_pawn(sim: Simulation, p: Pawn) -> void:
 	if now["hungry"] and not was["hungry"]:
 		_add(sim, [p.id], "need", "%s tiene hambre" % n)
 	if now["tired"] and not was["tired"]:
-		_add(sim, [p.id], "need", "%s está muy cansado" % n)
+		_add(sim, [p.id], "need", "A %s le gana el cansancio" % n)
 	if now["low"] and not was["low"]:
 		_add(sim, [p.id], "mood", "%s está con el ánimo por el piso" % n)
 	elif was["low"] and not now["low"]:
