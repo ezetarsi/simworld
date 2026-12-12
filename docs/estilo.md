@@ -40,6 +40,17 @@ sombrero, mochila) teñidas en el juego; ver `src/client/pawn_look.gd`.
 `assets/art/menu_bg.png` (fondo del menú) y los sonidos de `assets/audio/` se
 generaron con Higgsfield.
 
+Las ilustraciones de las cartas de sucesos (`assets/art/events/`) también salen
+de Higgsfield (modelo gpt_image_2_6, 16:9, reducidas a 960x537). Todas usan el
+mismo comienzo de prompt para que combinen con el menú:
+
+> Detailed pixel art illustration, 16-bit painterly style, warm ochre and rust
+> frontier palette with olive grass, slate rocks and teal alien trees, dark ink
+> outlines, light from top-left. Scene: ... No text, no UI.
+
+Para una carta nueva: generar con ese prompt, guardar en `assets/art/events/` y
+sumarla a `EventLetter.LETTERS`.
+
 ## Sonido
 
 - `assets/audio/sfx/`: efectos (`chop`, `mine`, `hammer`, `harvest`, `hit`, `growl`,

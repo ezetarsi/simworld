@@ -742,6 +742,7 @@ var _res_btn: Button
 var _rel_btn: Button
 var _log_btn: Button
 var _rel_panel: RelationsPanel
+var _letter: EventLetter
 var _journal_panel: JournalPanel
 ## Atajos de las categorías de la barra de abajo (W, A, S, D mueven la cámara).
 const CAT_KEYS := {"Órdenes": "O", "Zonas": "Z", "Construir": "B"}
@@ -1118,7 +1119,9 @@ func _toggle_big(p: Control) -> void:
 ## Esc cierra lo último que se abrió: primero la herramienta, después la fila de
 ## herramientas, la ventana grande y por último la ficha del colono.
 func _escape() -> bool:
-	if view.tool != "select":
+	if _letter and _letter.visible:
+		_letter.close()
+	elif view.tool != "select":
 		view.set_tool("select")
 	elif _open_cat != "":
 		_open_category("")
@@ -1187,7 +1190,27 @@ func _build_alerts(layer: CanvasLayer) -> void:
 	_alerts_label = RichTextLabel.new()
 	client.layers.event_logged.connect(func(t: String):
 		_add_event_card(t)
-		_refresh_alerts())
+		_refresh_alerts()
+		var id := EventLetter.letter_for_event(t)
+		if id != "":
+			_letter.push(id, t))
+	client.layers.journal_added.connect(func(e: Dictionary):
+		if e.get("k", "") == "social" and e.get("i", "") in ["noviazgo", "pelea"]:
+			_letter.push(String(e["i"]), String(e["txt"])))
+	# Cartas ilustradas de los sucesos grandes, arriba al centro.
+	var top := CenterContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_top = 52
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var letter_layer := CanvasLayer.new()
+	letter_layer.layer = 5  # encima de los paneles de abajo
+	add_child(letter_layer)
+	letter_layer.add_child(top)
+	_letter = EventLetter.new()
+	top.add_child(_letter)
+	if args.has("letter"):
+		var lid := String(args["letter"])
+		(func(): _letter.push(lid, "Así se ve la carta de este suceso.")).call_deferred()
 
 
 func _event_icon(text: String) -> String:

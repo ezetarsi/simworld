@@ -57,6 +57,10 @@ Atajos: O Órdenes, Z Zonas, B Construir, T Trabajos, I Investigar, R Relaciones
 
 Cada colono tiene una opinión de cada otro, de -100 a 100 (Enemistad, Rivales, Conocidos, Amistad, Gran amistad). Arranca según la afinidad de sus personalidades y se mueve con lo que pasa entre ellos: cuando están cerca y despiertos charlan, se hacen chistes (que al reservado o al impaciente le pueden caer mal), se halagan, se consuelan si uno está con el ánimo bajo, se confían secretos si son amigos, debaten, discuten o se insultan. El tipo de interacción sale de la personalidad (el sociable bromea, el empático consuela, el impaciente discute, el frío insulta), del ánimo y de cómo se llevan. Cada una deja un ++, +, - o -- en cada uno (se ve flotando sobre sus cabezas) y la afinidad lo amplía o lo suaviza; el rencoroso tarda el doble en olvidar. Curar a alguien y pelear juntos contra un depredador también suman, y la muerte de un amigo duele. Tener un gran amigo o convivir con un enemigo pesa en el ánimo. La ventana Relaciones (R) muestra la tabla de opiniones y, para cada pareja, qué opina cada uno, por qué congenian o chocan y sus últimas interacciones. La ficha del colono resume con quién se lleva mejor.
 
+Con quien quiere mucho, un colono coquetea (le pueden decir que no); con atracción y cariño de los dos lados se ponen de novios, se dan cariño seguido y les sube el ánimo, cortan si se empiezan a llevar mal y sufren mucho si el otro muere. Entre dos que se odian, una discusión puede terminar a las piñas: golpes leves para los dos y mal ánimo.
+
+Los sucesos grandes (ola de frío, cápsula, recién llegado, plaga, depredador, una muerte, un noviazgo, una pelea) aparecen además como una carta ilustrada arriba al centro, que no pausa y se cierra con Entendido o Esc.
+
 El Registro (L) anota todo lo que hace cada colono (trabajos, comidas, sueño, charlas, ánimo, heridas) y lo que ven del mundo: animales que entran en su vista, amanecer y anochecer, sucesos. Se filtra por colono y por tipo.
 
 Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién se desangra, quién está caído, quién murió). La ficha del colono tiene una sección Salud con cada herida, su tratamiento e infección, la sangre perdida, el dolor y las capacidades.
@@ -106,6 +110,7 @@ Abajo a la izquierda aparecen los últimos sucesos y las alertas fijas (quién s
 - `--select-wounded`: antes de la captura elige al colono más herido y le centra la cámara.
 - `--test-ui` (anfitrión): 120 clics en la barra de abajo (categorías, ventanas, colonos, Esc) verificando que ningún panel se salga de la pantalla.
 - `--open-panel=relaciones|registro|trabajos|investigar`: abre esa ventana al arrancar.
+- `--letter=frio|capsula|recien_llegado|plaga|rastrero|muerte|noviazgo|pelea`: muestra esa carta al arrancar.
 - `--demo` (anfitrión o servidor): arma una colonia de ejemplo con recolección, tala, almacén, fogata y camas.
 
 Los logs quedan en la consola y en `user://logs/godot.log`
