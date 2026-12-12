@@ -161,7 +161,9 @@ func _relations_section(pawn: Dictionary) -> void:
 		n.add_theme_font_size_override("font_size", 13)
 		row.add_child(n)
 		var v := Label.new()
-		v.text = "%+d  %s" % [roundi(o), SocialSystem.label(o)]
+		v.text = "%+d  %s" % [roundi(o), SocialSystem.relation_label(rel[id])]
+		if SocialSystem.status(rel[id]) == "pareja":
+			v.text = "♥ " + v.text
 		v.custom_minimum_size = Vector2(130, 0)
 		v.add_theme_font_size_override("font_size", 13)
 		v.add_theme_color_override("font_color", UIWindow.opinion_color(o))

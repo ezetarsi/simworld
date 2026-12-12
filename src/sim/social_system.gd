@@ -13,10 +13,10 @@ extends SimSystem
 signal interaction(a: Pawn, b: Pawn, kind: String, da: int, db: int, text: String)
 
 const EVERY := 15            # cada cuánto (ticks) cada colono mira si charla con alguien
-const RANGE := 4.5           # distancia máxima en celdas para charlar
+const RANGE := 6.0           # distancia máxima en celdas para charlar
 const PAIR_COOLDOWN := 240   # ticks mínimos entre dos interacciones de la misma pareja
 const HISTORY := 10          # interacciones que se recuerdan por pareja
-const DECAY_EVERY := 240     # cada cuánto la opinión se acerca un punto a su "base"
+const DECAY_EVERY := 720     # cada cuánto la opinión se acerca un punto a su "base"
 const MAX_OPINION := 100.0
 
 ## Umbrales de las etiquetas (de mayor a menor).
@@ -40,13 +40,36 @@ const KINDS := {
 	"curacion": {"name": "Le curó las heridas", "text": ["{a} le curó las heridas a {b}"]},
 	"pelea_juntos": {"name": "Pelearon juntos", "text": ["{a} y {b} pelearon codo a codo"]},
 	"conocerse": {"name": "Se conocieron", "text": ["{a} y {b} se conocieron"]},
+	# Romance
+	"coqueteo": {"name": "Coqueteo", "text": ["{a} le tiró onda a {b}", "{a} le regaló a {b} una flor del planeta",
+		"{a} invitó a {b} a mirar las estrellas", "{a} y {b} se miraron un rato largo"]},
+	"coqueteo_rechazado": {"name": "Coqueteo rechazado", "text": ["{a} le tiró onda a {b}, pero {b} le dijo que no",
+		"{b} rechazó a {a} con una sonrisa incómoda"]},
+	"noviazgo": {"name": "Se pusieron de novios", "text": ["{a} y {b} se pusieron de novios", "{a} le declaró su amor a {b}, y {b} dijo que sí"]},
+	"carino": {"name": "Cariño", "text": ["{a} abrazó a {b}", "{a} y {b} se dieron un beso", "{a} le llevó algo rico a {b}",
+		"{a} y {b} se quedaron charlando de su futuro"]},
+	"ruptura": {"name": "Cortaron", "text": ["{a} y {b} cortaron", "{a} le dijo a {b} que no da para más"]},
+	# Pelea física
+	"pelea": {"name": "Pelea a las piñas", "text": ["{a} y {b} se agarraron a piñas", "{a} le pegó una trompada a {b} y terminaron revolcados",
+		"La discusión entre {a} y {b} terminó a los golpes"]},
 }
 
+## Romance: cuánto tiene que querer A a B para coquetear, y cuánta atracción
+## (de 0 a 100, de los dos lados) hace falta para ponerse de novios.
+const FLIRT_OPINION := 35.0
+const COUPLE_ROMANCE := 40.0
+const COUPLE_OPINION := 45.0
+const BREAKUP_OPINION := 5.0
+## Peleas: con quien odia, una discusión puede terminar a las piñas (una vez por día como mucho).
+const FIGHT_OPINION := -45.0
+const FIGHT_COOLDOWN := 1440
+
 ## Pensamiento (ánimo) que le deja a quien la recibe cada tipo de interacción.
-const THOUGHT_FOR := {"consuelo": "lo_consolaron", "insulto": "lo_insultaron", "discusion": "discutio",
+const THOUGHT_FOR := {"carino": "buena_charla", "consuelo": "lo_consolaron", "insulto": "lo_insultaron", "discusion": "discutio",
 	"confidencia": "buena_charla", "chiste": "buena_charla", "debate": "buena_charla", "curacion": "lo_curaron"}
 
 var _last_pair: Dictionary = {}  # "a:b" (a<b) -> tick de la última interacción
+var _last_fight: Dictionary = {}  # "a:b" -> tick de la última pelea
 var _known := -1  # cuántos colonos había la última vez que armamos las parejas
 
 
@@ -125,6 +148,27 @@ func opinion(a: Pawn, b: Pawn) -> float:
 	return float(a.relations.get(b.id, {}).get("o", 0.0))
 
 
+## "pareja", "ex" o "" para lo que A tiene con B.
+static func status(rel: Dictionary) -> String:
+	return String(rel.get("st", ""))
+
+
+## Etiqueta completa de una relación (la usa la interfaz): la pareja manda sobre la opinión.
+static func relation_label(rel: Dictionary) -> String:
+	match status(rel):
+		"pareja": return "En pareja"
+		"ex": return "Ex pareja · " + label(float(rel.get("o", 0.0)))
+	return label(float(rel.get("o", 0.0)))
+
+
+## Id de la pareja de este colono, o -1.
+static func partner_of(p: Pawn) -> int:
+	for id in p.relations:
+		if status(p.relations[id]) == "pareja":
+			return id
+	return -1
+
+
 func _rel(sim: Simulation, a: Pawn, b: Pawn) -> Dictionary:
 	if not a.relations.has(b.id):
 		# Primera impresión: viajaron juntos, así que arranca según cuánto congenian.
@@ -160,7 +204,7 @@ func tick(sim: Simulation) -> void:
 			continue
 		var p: Dictionary = a.bio.get("personality", {})
 		# El sociable busca charla seguido; el reservado, de vez en cuando.
-		var chance := 0.10 + 0.08 * float(p.get("sociable", 0.0))
+		var chance := 0.14 + 0.10 * float(p.get("sociable", 0.0))
 		if rng.randf() > chance:
 			continue
 		var best: Pawn = null
@@ -204,6 +248,8 @@ func _interact(sim: Simulation, a: Pawn, b: Pawn, rng: RandomNumberGenerator) ->
 		"debate": 2.0 + 7.0 * maxf(0, cur) * (0.5 + maxf(0, float(pb.get("curioso", 0)))),
 		"discusion": 1.0 + 6.0 * maxf(0, -pac) + (6.0 if a.mood < 0.3 else 0.0) + (5.0 if ab < -15 else 0.0),
 		"insulto": (3.0 + 6.0 * maxf(0, -emp)) if ab < -20 else (2.0 if a.mood < 0.2 else 0.0),
+		"coqueteo": _flirt_weight(a, b, ab, soc),
+		"carino": 9.0 if status(a.relations[b.id]) == "pareja" else 0.0,
 	}
 	# Con quien se lleva bien, las charlas lindas son más probables (y al revés).
 	for k in ["chiste", "halago", "confidencia"]:
@@ -250,7 +296,81 @@ func _interact(sim: Simulation, a: Pawn, b: Pawn, rng: RandomNumberGenerator) ->
 		"insulto":
 			da = -1
 			db = -10
+		"carino":
+			da = 3
+			db = 3
+			_add_romance(a, b, 3.0)
+		"coqueteo":
+			_flirt(sim, a, b, ba, rng)
+			return
+	# Entre los que se odian, discutir puede terminar a las piñas.
+	if kind in ["discusion", "insulto"] and minf(ab, ba) <= FIGHT_OPINION \
+			and sim.tick_count - int(_last_fight.get(_pair_key(a, b), -100000)) >= FIGHT_COOLDOWN \
+			and rng.randf() < 0.3 + 0.3 * maxf(0, -pac) + 0.2 * maxf(0, -float(pb.get("paciente", 0))):
+		fight(sim, a, b, rng)
+		return
 	apply_interaction(sim, a, b, kind, da, db, rng)
+
+
+# --- Romance ---
+
+func _flirt_weight(a: Pawn, b: Pawn, ab: float, soc: float) -> float:
+	if ab < FLIRT_OPINION or partner_of(a) != -1 or partner_of(b) != -1:
+		return 0.0
+	if int(a.bio.get("age", 30)) < 18 or int(b.bio.get("age", 30)) < 18:
+		return 0.0
+	var gap := absi(int(a.bio.get("age", 30)) - int(b.bio.get("age", 30)))
+	var w := (2.0 + 3.0 * maxf(0, soc) + (ab - FLIRT_OPINION) / 10.0) * clampf(1.0 - (gap - 10) / 25.0, 0.15, 1.0)
+	return w
+
+
+static func _add_romance(a: Pawn, b: Pawn, amount: float) -> void:
+	for pair in [[a, b], [b, a]]:
+		var rel: Dictionary = pair[0].relations[pair[1].id]
+		rel["r"] = snappedf(clampf(float(rel.get("r", 0.0)) + amount, 0.0, 100.0), 0.1)
+
+
+func _flirt(sim: Simulation, a: Pawn, b: Pawn, ba: float, rng: RandomNumberGenerator) -> void:
+	# Sale bien si a B también le cae bien A; mejor cuanto más lo quiere.
+	var yes := ba >= 25.0 and rng.randf() < 0.35 + ba / 120.0
+	if not yes:
+		apply_interaction(sim, a, b, "coqueteo_rechazado", -4, -1, rng)
+		sim.needs.add_memory(sim, a, "lo_rechazaron")
+		return
+	_add_romance(a, b, rng.randf_range(8.0, 15.0))
+	apply_interaction(sim, a, b, "coqueteo", 3, 4, rng)
+	var ra: Dictionary = a.relations[b.id]
+	var rb: Dictionary = b.relations[a.id]
+	if float(ra["r"]) >= COUPLE_ROMANCE and float(ra["o"]) >= COUPLE_OPINION and float(rb["o"]) >= COUPLE_OPINION:
+		ra["st"] = "pareja"
+		rb["st"] = "pareja"
+		apply_interaction(sim, a, b, "noviazgo", 8, 8, rng)
+		sim.needs.add_memory(sim, a, "de_novios")
+		sim.needs.add_memory(sim, b, "de_novios")
+
+
+func _break_up(sim: Simulation, a: Pawn, b: Pawn) -> void:
+	a.relations[b.id]["st"] = "ex"
+	b.relations[a.id]["st"] = "ex"
+	a.relations[b.id]["r"] = 0.0
+	b.relations[a.id]["r"] = 0.0
+	apply_interaction(sim, a, b, "ruptura", -6, -6)
+	sim.needs.add_memory(sim, a, "corto_pareja")
+	sim.needs.add_memory(sim, b, "corto_pareja")
+
+
+# --- Peleas ---
+
+## Se van a las manos: los dos terminan con golpes leves y odiándose un poco más.
+func fight(sim: Simulation, a: Pawn, b: Pawn, rng: RandomNumberGenerator = null) -> void:
+	if rng == null:
+		rng = sim.rng("social")
+	_last_fight[_pair_key(a, b)] = sim.tick_count
+	apply_interaction(sim, a, b, "pelea", -10, -12, rng)
+	for p: Pawn in [a, b]:
+		for i in rng.randi_range(1, 2):
+			sim.health.add_wound(sim, p, HealthSystem.random_part(sim, rng), "contusion", rng.randf_range(1.5, 4.0))
+		sim.needs.add_memory(sim, p, "se_pelearon")
 
 
 func _pick(weights: Dictionary, rng: RandomNumberGenerator) -> String:
@@ -329,10 +449,21 @@ func _decay(sim: Simulation) -> void:
 			if o < base:
 				for t in a.bio.get("traits", []):
 					step *= float(sim.defs.get_def("traits", t).get("opinion_decay", 1.0))
+			if status(rel) == "pareja":
+				base = maxf(base, 30.0)  # la pareja sostiene el cariño
 			if absf(o - base) <= step:
 				rel["o"] = snappedf(base, 0.1)
 			else:
 				rel["o"] = snappedf(o + signf(base - o) * step, 0.1)
+			if status(rel) != "pareja" and float(rel.get("r", 0.0)) > 0.0:
+				rel["r"] = snappedf(maxf(0.0, float(rel["r"]) - 1.0), 0.1)
+	# Si la pareja se lleva mal, cortan.
+	for a: Pawn in sim.pawns.values():
+		var pid := partner_of(a)
+		if pid != -1 and pid > a.id and sim.pawns.has(pid):
+			var b: Pawn = sim.pawns[pid]
+			if opinion(a, b) < BREAKUP_OPINION or opinion(b, a) < BREAKUP_OPINION:
+				_break_up(sim, a, b)
 
 
 # --- Acciones que pesan en la relación ---
@@ -354,7 +485,10 @@ func _on_death(sim: Simulation, dead: Pawn) -> void:
 		if p == dead or not HealthSystem.is_alive(p):
 			continue
 		var o := opinion(p, dead)
-		if o >= 25:
+		if status(p.relations.get(dead.id, {})) == "pareja":
+			sim.needs.add_memory(sim, p, "murio_pareja")
+			p.relations[dead.id]["st"] = "ex"
+		elif o >= 25:
 			sim.needs.add_memory(sim, p, "murio_amigo")
 		elif o <= -40:
 			sim.needs.add_memory(sim, p, "murio_rival")
@@ -375,4 +509,7 @@ func standing_thoughts(sim: Simulation, p: Pawn) -> Array:
 		out.append("gran_amigo")
 	if worst <= -60:
 		out.append("convive_enemigo")
+	var pid := partner_of(p)
+	if pid != -1 and sim.pawns.has(pid) and HealthSystem.is_alive(sim.pawns[pid]):
+		out.append("en_pareja")
 	return out

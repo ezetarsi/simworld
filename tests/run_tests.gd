@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_test_save_load()
 	_test_relations()
 	_test_journal()
+	_test_romance_and_fights()
 	if _defs_cache:
 		_defs_cache.free()
 	print("Pruebas: %d chequeos, %d fallas" % [_checks, _failures])
@@ -896,3 +897,56 @@ func _test_journal() -> void:
 	check(String(j[-1]["txt"]).contains(sim.pawns[1].name) or j.any(func(e): return e["k"] == "health"), "las heridas quedan anotadas")
 	var loaded := Simulation.from_save(sim.save_data(), _defs())
 	check(loaded.layers.journal.size() == mini(j.size(), WorldLayers.JOURNAL_SAVED), "el registro se guarda")
+
+
+func _test_romance_and_fights() -> void:
+	var sim := _new_sim(84)
+	sim.step()
+	var a: Pawn = sim.pawns[1]
+	var b: Pawn = sim.pawns[2]
+	a.bio["age"] = 30
+	b.bio["age"] = 32
+	a.relations[b.id]["o"] = 80.0
+	b.relations[a.id]["o"] = 80.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for i in 30:
+		if SocialSystem.partner_of(a) != -1:
+			break
+		sim.social._flirt(sim, a, b, 80.0, rng)
+	check(SocialSystem.partner_of(a) == b.id and SocialSystem.partner_of(b) == a.id, "dos que se quieren terminan de novios")
+	check(a.memories.any(func(m): return m["id"] == "de_novios"), "ponerse de novios alegra")
+	sim.needs.update_mood(sim, a)
+	check(a.thoughts.any(func(t): return t[0] == "en_pareja"), "estar en pareja suma al ánimo")
+	check(SocialSystem.relation_label(a.relations[b.id]) == "En pareja", "la relación dice En pareja")
+	# Si se empiezan a llevar mal, cortan.
+	a.relations[b.id]["o"] = -20.0
+	sim.social._decay(sim)
+	check(SocialSystem.partner_of(a) == -1 and SocialSystem.status(a.relations[b.id]) == "ex", "una pareja que se lleva mal corta")
+	# Rechazo: a quien no le cae bien, le dice que no.
+	var c: Pawn = sim.pawns[3]
+	c.relations[a.id]["o"] = -10.0
+	sim.social._flirt(sim, a, c, -10.0, rng)
+	check(a.relations[c.id]["h"][-1][1] == "coqueteo_rechazado", "un coqueteo puede salir mal")
+	# Pelea: los que se odian se van a las manos.
+	var wounds_before: int = b.health["wounds"].size() + c.health["wounds"].size()
+	sim.social.fight(sim, b, c)
+	check(b.health["wounds"].size() + c.health["wounds"].size() > wounds_before, "una pelea deja golpes")
+	check(HealthSystem.is_alive(b) and HealthSystem.is_alive(c), "una pelea no mata a nadie")
+	check(c.memories.any(func(m): return m["id"] == "se_pelearon"), "pelearse amarga")
+	check(b.relations[c.id]["h"][-1][1] == "pelea", "la pelea queda en el historial")
+	# Con dos que se odian cerca, tarde o temprano pasa solo.
+	var x := _new_sim(85)
+	x.step()
+	var p1: Pawn = x.pawns[1]
+	var p2: Pawn = x.pawns[2]
+	var fights := [0]
+	x.social.interaction.connect(func(_a, _b, k, _da, _db, _t):
+		if k == "pelea":
+			fights[0] += 1)
+	for i in 2000:
+		p1.relations[p2.id]["o"] = -90.0
+		p2.relations[p1.id]["o"] = -90.0
+		p2.cell = p1.cell
+		x.step()
+	check(fights[0] > 0, "dos que se odian terminan peleándose solos (%d peleas)" % fights[0])

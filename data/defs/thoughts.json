@@ -140,5 +140,40 @@
     "id": "convive_enemigo",
     "label": "Convive con alguien que odia",
     "value": -5
+  },
+  {
+    "id": "lo_rechazaron",
+    "label": "Lo rechazaron",
+    "value": -4,
+    "duration": 1080
+  },
+  {
+    "id": "de_novios",
+    "label": "Empezó un noviazgo",
+    "value": 10,
+    "duration": 4320
+  },
+  {
+    "id": "corto_pareja",
+    "label": "Cortó con su pareja",
+    "value": -10,
+    "duration": 4320
+  },
+  {
+    "id": "murio_pareja",
+    "label": "Murió su pareja",
+    "value": -22,
+    "duration": 10080
+  },
+  {
+    "id": "en_pareja",
+    "label": "Está en pareja",
+    "value": 4
+  },
+  {
+    "id": "se_pelearon",
+    "label": "Se agarró a piñas",
+    "value": -8,
+    "duration": 1440
   }
 ]

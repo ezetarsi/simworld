@@ -131,8 +131,9 @@ func _build_grid(ids: Array) -> void:
 				_grid.add_child(dash)
 				continue
 			var o := float(rel.get(b, {}).get("o", 0.0))
+			var st := SocialSystem.status(rel.get(b, {}))
 			var btn := Button.new()
-			btn.text = "%+d" % roundi(o)
+			btn.text = ("♥ %+d" if st == "pareja" else "%+d") % roundi(o)
 			btn.custom_minimum_size = CELL
 			btn.focus_mode = Control.FOCUS_NONE
 			btn.toggle_mode = true
@@ -142,7 +143,7 @@ func _build_grid(ids: Array) -> void:
 			btn.add_theme_color_override("font_hover_color", UIWindow.opinion_color(o).lightened(0.2))
 			btn.add_theme_font_size_override("font_size", 13)
 			btn.tooltip_text = "%s opina de %s: %+d (%s)" % [client.pawns[a]["name"], client.pawns[b]["name"],
-				roundi(o), SocialSystem.label(o)]
+				roundi(o), SocialSystem.relation_label(rel.get(b, {}))]
 			var pa: int = a
 			var pb: int = b
 			btn.pressed.connect(func():
@@ -170,8 +171,17 @@ func _build_detail() -> void:
 	_detail.add_child(t)
 	var ab := float(a.get("rel", {}).get(_pair.y, {}).get("o", 0.0))
 	var ba := float(b.get("rel", {}).get(_pair.x, {}).get("o", 0.0))
+	var rab: Dictionary = a.get("rel", {}).get(_pair.y, {})
+	var rba: Dictionary = b.get("rel", {}).get(_pair.x, {})
+	match SocialSystem.status(rab):
+		"pareja": _line("♥ Están en pareja", Color("f08aa8"), 14)
+		"ex": _line("Fueron pareja", UITheme.TEXT_MUTED, 13)
 	_opinion_row(a["name"], b["name"], ab)
 	_opinion_row(b["name"], a["name"], ba)
+	var attraction := maxf(float(rab.get("r", 0.0)), float(rba.get("r", 0.0)))
+	if attraction > 0.0 and SocialSystem.status(rab) != "pareja":
+		_line("Atracción: %d/100%s" % [roundi(attraction), "  (cerca de ponerse de novios)" if attraction >= SocialSystem.COUPLE_ROMANCE * 0.7 else ""],
+			Color("f08aa8"), 12)
 	var compat := SocialSystem.compatibility(a.get("bio", {}), b.get("bio", {}))
 	var word := "Se entienden muy bien" if compat > 0.35 else ("Congenian" if compat > 0.1 else (
 		"Ni fu ni fa" if compat > -0.1 else ("Les cuesta llevarse" if compat > -0.35 else "Chocan por carácter")))

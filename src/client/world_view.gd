@@ -433,6 +433,10 @@ func _on_journal(e: Dictionary) -> void:
 	if e.get("k", "") != "social" or not e.has("d"):
 		return
 	var who: Array = e["who"]
+	if e.get("i", "") == "pelea" and _pawn_views.has(who[0]):
+		var at: Vector2 = _pawn_views[who[0]].position
+		Fx.burst(_fx, "dust", at + Vector2(0, 6))
+		Sfx.play("hit", at, 0.6, 0.1, _fx)
 	for i in mini(2, who.size()):
 		var pv = _pawn_views.get(who[i])
 		if pv == null:
